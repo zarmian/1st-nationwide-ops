@@ -356,6 +356,10 @@ Some places will never have work in the app to attach their reports to: a site w
 
 **Set aside** (a test, a duplicate) on a waiting report sets it `IGNORED`. Only a report on nothing can be set aside, and the update is conditional, so a report being attached at the same moment never is. The robot never touches a set-aside report. Admin → FastField lists them under **Set aside**: the last 60 days, newest first (a skipped place's reports are under Skipped places; the reports the import refused show here too, with their note). **Bring back** returns one to Needs linking, takes it out of any skipped place and clears `checkedAt`. Who took it off its activity before still counts: one a person took off waits for a person, and one the robot took off only goes back on a shift it fits. History: `fastfield_set_aside` / `fastfield_brought_back`.
 
+### The weekly site report
+
+Reports → **Weekly site report** gathers every FastField report for one site, Monday to Sunday, and downloads them as one PDF, day by day. A report counts for the site whatever its status — on an activity, waiting, or set aside (a skipped place's reports included); on nothing and matched to no site, the robot's own `pickSite` on its typed name, postcode or GPS decides. It goes on the day of its **typed** time only; one with no usable typed time is listed on the page, not put on a day. Details: [`07-officer-reports-forms.md`](./07-officer-reports-forms.md) (flow E).
+
 ### The 24 Nov first-check review
 
 On 24 Nov 2026, between 06:30 and 19:30 UTC, the robot's first shift checks moved or took off every report on a shift it didn't fit. That very likely included some a person had put there by hand on purpose, before anything recorded hand links, and their "Linked by …" notes were overwritten, so the data can't show which. So Admin → FastField lists, at the top, every report the robot moved or took off in that window (from the shifts' history: `fastfield_moved_off`, and `fastfield_unlinked` with `by: "robot"`), with the shift it was on before (`fastfieldFirstCheck.ts`):

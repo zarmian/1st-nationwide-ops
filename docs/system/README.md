@@ -21,7 +21,7 @@ Every module doc follows the same shape, so you can skim consistently:
 | 04 | [Keys](./04-keys.md) | Keys, key sets, movements, holders, encrypted access codes. |
 | 05 | [Patrols, Shifts & Rota](./05-patrols-shifts-rota.md) | Recurring patrol/lock-unlock schedules → materialised visits/jobs; guarding shifts + hourly checks; the mobile patrol rota (North 24 h, South day/night). |
 | 06 | [Dispatch, Jobs & Alarms](./06-dispatch-jobs-alarms.md) | The universal `Job` lifecycle, callouts (dispatcher + bot), alarms. |
-| 07 | [Officer Reports & Forms](./07-officer-reports-forms.md) | The public `/submit` flow, dynamic form templates/blueprints, the review queue, client reports. |
+| 07 | [Officer Reports & Forms](./07-officer-reports-forms.md) | The public `/submit` flow, dynamic form templates/blueprints, the review queue, client reports, the weekly site report (FastField reports by day, one PDF). |
 | 08 | [Partners](./08-partners.md) | The three relationship modes in depth; partner officers, portal, rates. |
 | 09 | [Finance: Billing, Rates & Pay](./09-finance-billing-pay.md) | Rate cards + overrides, per-activity billing snapshot, officer pay, payroll, P&L. |
 | 10 | [Notifications](./10-notifications.md) | The unified queue → WhatsApp / SMS / Telegram broadcast; domain events; drainers; dedup. |

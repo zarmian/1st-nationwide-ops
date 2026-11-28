@@ -260,6 +260,17 @@ export default async function OperationsHubPage() {
       tone: "blue",
     },
     {
+      href: "/reports/weekly",
+      title: "Weekly site report",
+      blurb:
+        "Every FastField report for one site, Monday to Sunday, day by day — downloaded as one PDF.",
+      stat: 0,
+      statLabel: "",
+      icon: CalendarRange,
+      tone: "indigo",
+      tool: true,
+    },
+    {
       href: "/telegram",
       title: "Telegram",
       blurb:
