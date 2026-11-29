@@ -138,6 +138,11 @@ const s = StyleSheet.create({
   },
 });
 
+/** Words wrap whole ("activity", never "activ- ity"); only a very long
+ *  unbroken string (a reference, a web address) may break, in pieces. */
+const wholeWords = (word: string): string[] =>
+  word.length <= 24 ? [word] : (word.match(/.{1,16}/g) ?? [word]);
+
 function Photos({ row, images }: { row: Extract<AnswerRow, { kind: "photos" }>; images: Map<string, string> }) {
   const shown = row.photos.filter((p) => images.has(p.url));
   if (!shown.length) {
@@ -149,7 +154,11 @@ function Photos({ row, images }: { row: Extract<AnswerRow, { kind: "photos" }>; 
         <View key={`${p.url}-${i}`} style={s.photoBox} wrap={false}>
           {/* eslint-disable-next-line jsx-a11y/alt-text -- a PDF image (@react-pdf), not an HTML <img>; it takes no alt */}
           <Image src={images.get(p.url)!} style={s.photo} />
-          {p.comment ? <Text style={s.photoComment}>{p.comment}</Text> : null}
+          {p.comment ? (
+            <Text style={s.photoComment} hyphenationCallback={wholeWords}>
+              {p.comment}
+            </Text>
+          ) : null}
         </View>
       ))}
     </View>
@@ -159,9 +168,13 @@ function Photos({ row, images }: { row: Extract<AnswerRow, { kind: "photos" }>; 
 function AnswerLine({ row, images }: { row: AnswerRow; images: Map<string, string> }) {
   return (
     <View style={s.row} wrap={row.kind === "text"}>
-      <Text style={s.label}>{row.label}</Text>
+      <Text style={s.label} hyphenationCallback={wholeWords}>
+        {row.label}
+      </Text>
       {row.kind === "text" ? (
-        <Text style={s.value}>{row.text}</Text>
+        <Text style={s.value} hyphenationCallback={wholeWords}>
+          {row.text}
+        </Text>
       ) : row.kind === "photos" ? (
         <Photos row={row} images={images} />
       ) : images.has(row.url) ? (
