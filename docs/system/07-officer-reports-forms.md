@@ -83,6 +83,7 @@ Source: `prisma/schema.prisma`. Money is `Decimal(10,2)`; all ids are `uuid` unl
 - `src/lib/reports/activitiesReport.ts` — shared activity-row loader (jobs+visits+shifts merge). `ActivitiesReportPdf.tsx` renders it.
 - `src/app/api/reports/activities/route.ts` (PDF), `src/app/api/activities/export/route.ts` (CSV) — staff exports.
 - `src/lib/reports/shurgardReport.ts` + `src/app/api/reports/shurgard/route.ts` + `ShurgardReportPdf.tsx` — the daily Shurgard PDF (download).
+- **Weekly site report** — `src/app/(app)/reports/weekly/page.tsx` (Reports → Weekly site report), `src/lib/reports/weeklySiteReport.ts` (which reports, which day), `src/lib/reports/fastfieldAnswerRows.ts` (a FastField report's answers for print), `src/lib/reports/pdfPhotos.ts` (photos shrunk for print with `sharp`), `src/lib/reports/WeeklySiteReportPdf.tsx` + `src/app/api/reports/weekly/route.ts` (the one-file PDF). `src/app/(app)/reports/layout.tsx` + `_components/ReportsNav.tsx` are the Daily / Weekly tabs.
 - `src/lib/reports/clientReportDelivery.ts` — **emailing** the daily report: `deliverShurgardReport` (renders the PDF + HTML/text body, sends via Resend, logs a `ClientReportSend` row), recipient resolution, idempotency. `src/app/(app)/reports/{page.tsx,_actions.ts,_components/ReportDelivery.tsx}` is the delivery panel (recipient, auto-send toggle, "Send now", send history); `src/app/api/cron/daily-client-report/route.ts` is the morning cron ([`13-crons.md`](./13-crons.md)).
 
 ## Core flows
@@ -117,6 +118,12 @@ Source: `prisma/schema.prisma`. Money is `Decimal(10,2)`; all ids are `uuid` unl
 2. `GET /api/reports/activities` → PDF (staff; no money columns; defaults status to `completed`). `GET /api/activities/export` → CSV (**admin only**; includes billed/paid).
 3. `GET /api/reports/shurgard?date=` → `loadShurgardReport` groups Shurgard callouts/lock-unlocks by site (labels e.g. "Norbury (Lock and Unlock)", "(Nexus)" for subcontracted) + static-guarding shifts → PDF.
 
+### E. Weekly site report (FastField reports, Monday to Sunday, one PDF)
+1. **Page** `/reports/weekly?site=<id>&week=YYYY-MM-DD` (staff; any day picks its week). Site picker: sites with FastField reports matched to them in the last 90 days first (busiest first), then every other active site. Shows each day Monday → Sunday with its reports (typed time, form, officer, photo count, first note; *Waiting to be linked* / *Set aside* tags; admins click through to `/admin/fastfield/[id]`).
+2. **Which reports are the site's** (`loadWeeklySiteReport`): on a job / patrol visit / shift → that activity's site (else the robot's match when the activity has no site); on nothing → the site the robot matched (`FastFieldReport.siteId`); matched to no site → the site its typed name, postcode or GPS points to, by the robot's own `pickSite` (among the form's client's sites when the form is set to one client). **Every status counts** — linked, created, waiting, and set aside (a skipped place's reports are still that site's). Refused-import stubs have no answers or site, so they never count.
+3. **Which day — typed times only.** A report goes on the UK day of its typed arrival (else typed departure), in typed-time order; never the phone's opened/finished times, never the send time. Reports are searched by send time from 1 h before the week to 4 days after it (a typed time is believed up to 72 h before sending). A report with no usable typed time can't go on a day: those FastField received during the week are listed on the page in an amber note, and left out of the PDF.
+4. **PDF** `GET /api/reports/weekly?site=&week=` (`ADMIN`/`DISPATCHER`, `maxDuration` 120): page 1 = site, address, "Prepared for" (client or partner), reports per day + week total; then each day with reports on a new page, each report in full (`answerRows`: answers in form order, blanks left out, dates as typed, Yes/No/N/A, location coordinates + address, photos with comments, signature; photos the answers don't hold come last as "Other photos"). Photos are fetched **only from our Blob store's `uploads/fastfield/`** (`isOurPhotoUrl`), shrunk to ≤640 px JPEG q60 (WebP → JPEG, EXIF-rotated), 6 at a time, with a 75 s budget; ones that fail are left out and counted on page 1. The response is **streamed** (`renderToStream` → `Readable.toWeb`) so a big week isn't caught by the 4.5 MB function-response cap. Measured locally: 100 reports with 300 different 1600 px photos → 8 MB PDF, ~12 s, ~450 MB extra memory.
+
 ## Business rules & invariants
 
 - **`/submit` is public** and the POST is rate-limited only for anonymous callers. The blob token route is public + rate-limited and enforces `siteId` active + content-type + 15 MB.
@@ -143,7 +150,7 @@ Source: `prisma/schema.prisma`. Money is `Decimal(10,2)`; all ids are `uuid` unl
 - `admin/blueprints/_actions.ts` — `createBlueprint`, `updateBlueprint`, `deleteBlueprint` (`requireAdmin`).
 
 **Staff export routes (GET, `ADMIN`/`DISPATCHER`)**
-- `/api/reports/activities` (PDF), `/api/activities/export` (CSV, admin-only), `/api/reports/shurgard` (PDF).
+- `/api/reports/activities` (PDF), `/api/activities/export` (CSV, admin-only), `/api/reports/shurgard` (PDF), `/api/reports/weekly` (weekly site report PDF, streamed).
 
 **Crons:** `daily-client-report` (`0 7 * * *`) emails yesterday's Shurgard report when the customer's `dailyReportOn` is set — see [`13-crons.md`](./13-crons.md). The per-submission `ClientReport` model, by contrast, still has no send cron (see gotchas).
 
