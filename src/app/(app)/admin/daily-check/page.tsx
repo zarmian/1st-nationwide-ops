@@ -7,10 +7,33 @@ import {
   activityHref,
   describeActivity,
   getDailyCheckSettings,
+  typeWord,
   type DailyCheckCounts,
   type DailyCheckFindings,
+  type OfficerFinding,
 } from "@/lib/dailyCheck";
 import { SettingsForm } from "./_components/SettingsForm";
+import { OfficerFix } from "./_components/OfficerFix";
+
+const OFFICER_CHIP: Record<OfficerFinding["action"], { label: string; className: string }> = {
+  check: { label: "Looks wrong", className: "chip-amber" },
+  suggest: { label: "No officer", className: "chip-slate" },
+  filled: { label: "Filled in", className: "chip-green" },
+};
+
+/** "1st Nationwide Security (the company account)" — a job on it has no person yet. */
+function companyNote(o: OfficerFinding): string | null {
+  return o.companyAccount && o.current ? `${o.current} (the company account)` : null;
+}
+
+function officerLine(o: OfficerFinding): string {
+  const company = companyNote(o);
+  if (o.action === "check") return `On ${o.current ?? "nobody"} — ${o.suggested} fits better. ${o.why}`;
+  if (o.action === "suggest") {
+    return `${company ? `On ${company}` : "No officer"} — probably ${o.suggested}. ${o.why}`;
+  }
+  return `The check put ${o.suggested} on it${company ? ` instead of ${company}` : ""}. ${o.why}`;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +73,7 @@ export default async function DailyCheckPage({
         title="Daily check"
         backHref="/admin"
         backLabel="Admin"
-        subtitle="Every morning the app looks over everything since the last check: the same visit recorded twice, our own jobs, patrols and shifts with no report, FastField reports whose GPS, site name, form or officer don't fit, and incidents Claude finds in the reports. The result is emailed to the office."
+        subtitle="Every morning the app looks over everything since the last check: the same visit recorded twice, our own jobs, patrols and shifts with no report, FastField reports whose GPS, site name, form or officer don't fit, incidents Claude finds in the reports, and callouts on the wrong officer. The result is emailed to the office."
       />
 
       <div className="card p-5">
@@ -163,6 +186,56 @@ export default async function DailyCheckPage({
                     <li key={n}>{x}</li>
                   ))}
                 </ul>
+              </li>
+            ))}
+          </Section>
+
+          <Section
+            title="Who did the callouts"
+            count={(f.officers ?? []).length}
+            empty={
+              f.officers
+                ? "Every callout is on the officer its report, the rota and the site's usual officers point to."
+                : "This check ran before callouts were checked for the right officer."
+            }
+            help="Each callout is checked against the officer's own report, the rota (who was on North or South Mobile then) and who usually does the site. One with no officer — or on the company account, which isn't a person — gets the officer its report or the rota points to; the rest need a look. Changing the officer works out the new officer's pay for it."
+          >
+            {(f.officers ?? []).map((o) => (
+              <li key={o.jobId} className="px-4 py-2.5 text-sm flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <Link href={`/dispatch/${o.jobId}`} className="font-medium text-brand-blue-dark hover:underline">
+                      {o.siteName}
+                    </Link>
+                    <span className="text-xs text-slate-500">
+                      {typeWord(o.type)} · {formatDateTime(o.at)}
+                    </span>
+                    <span className={OFFICER_CHIP[o.action].className}>{OFFICER_CHIP[o.action].label}</span>
+                  </div>
+                  <p className="text-slate-700">{officerLine(o)}</p>
+                </div>
+                {o.action === "filled" ? (
+                  // Back as it was: no officer, or the company account.
+                  <OfficerFix
+                    jobId={o.jobId}
+                    officerId={o.currentId}
+                    expectCurrent={o.suggestedId}
+                    label="Undo"
+                    confirmText={
+                      o.currentId
+                        ? `Put this callout back on ${o.current} instead of ${o.suggested}? ${o.suggested}'s pay for it goes too.`
+                        : `Take ${o.suggested} off this callout? Their pay for it goes too.`
+                    }
+                  />
+                ) : (
+                  <OfficerFix
+                    jobId={o.jobId}
+                    officerId={o.suggestedId}
+                    expectCurrent={o.currentId}
+                    label={`Change to ${o.suggested}`}
+                    confirmText={`Put ${o.suggested} on this callout${o.current ? ` instead of ${o.current}` : ""}? Their pay for it is worked out.`}
+                  />
+                )}
               </li>
             ))}
           </Section>

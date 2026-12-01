@@ -15,6 +15,7 @@ import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTH_CODE_TTL_SECONDS,
   MCP_FASTFIELD_LINK_SCOPE,
+  MCP_OFFICER_SCOPE,
   MCP_SCOPE,
   REFRESH_TOKEN_TTL_SECONDS,
   isOurResource,
@@ -174,11 +175,18 @@ export function buildClientRedirect(
   return u.toString();
 }
 
+/** What an admin ticked on the consent screen. */
+export type WriteChoices = { fastfieldLink?: boolean; officer?: boolean };
+
 /** The scope we grant: always the read scope (offline_access is implied),
- *  plus FastField shift linking when an admin ticked it on the consent
- *  screen. What the client asked for doesn't change it. */
-export function grantedScope(opts: { fastfieldLink?: boolean } = {}): string {
-  return opts.fastfieldLink ? `${MCP_SCOPE} ${MCP_FASTFIELD_LINK_SCOPE}` : MCP_SCOPE;
+ *  plus each write scope an admin ticked on the consent screen (FastField
+ *  shift links; who did a job). What the client asked for doesn't change it. */
+export function grantedScope(opts: WriteChoices = {}): string {
+  return [
+    MCP_SCOPE,
+    ...(opts.fastfieldLink ? [MCP_FASTFIELD_LINK_SCOPE] : []),
+    ...(opts.officer ? [MCP_OFFICER_SCOPE] : []),
+  ].join(" ");
 }
 
 export async function checkAuthorizeRequest(
@@ -255,11 +263,12 @@ export async function approveAuthorization(
   prisma: PrismaClient,
   userId: string,
   request: AuthorizeRequest,
-  /** An admin ticked "Also let Claude change FastField shift links". */
-  opts: { fastfieldLink?: boolean } = {},
+  /** What an admin ticked: "Also let Claude change FastField shift links",
+   *  "Also let Claude change who did a job". */
+  opts: WriteChoices = {},
 ): Promise<string> {
   const code = newSecret("code");
-  const scope = opts.fastfieldLink ? grantedScope({ fastfieldLink: true }) : request.scope;
+  const scope = opts.fastfieldLink || opts.officer ? grantedScope(opts) : request.scope;
   await prisma.mcpGrant.create({
     data: {
       userId,

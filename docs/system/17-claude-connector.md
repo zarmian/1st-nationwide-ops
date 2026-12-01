@@ -4,14 +4,21 @@
 
 Lets an admin (and, if switched on, office staff) connect **Claude** — claude.ai on the web, the Claude desktop and mobile apps, and Claude Code — to this system, then ask questions in plain English: "what's happening tonight?", "which Shurgard visits were missed last week?", "who holds the keys for Camden?", "how did alarm response times look this month?", "who's owed money?".
 
-It is a remote **MCP server** at `/api/mcp`, protected by the app acting as its **own OAuth 2.1 authorisation server**. It is **read-only by design**, with one deliberate exception (25 Nov 2026, the owner's decision): an admin who ticks **"Also let Claude change FastField shift links"** on the consent screen gets the scope `fastfield:link`, and with it two tools that change which shift a FastField report is on (`link_fastfield_report_to_shift`, `unlink_fastfield_report_from_shift`). Nothing else writes; there is no other write scope.
+It is a remote **MCP server** at `/api/mcp`, protected by the app acting as its **own OAuth 2.1 authorisation server**. It is **read-only by design**, with two deliberate exceptions, both the owner's decision and both opt-in per connection on the consent screen, for admins only:
+
+| Box ticked on the consent screen | Scope | Tools it adds |
+|---|---|---|
+| **Also let Claude change FastField shift links** (25 Nov 2026) | `fastfield:link` | `link_fastfield_report_to_shift`, `unlink_fastfield_report_from_shift` — which shift a FastField report is on. |
+| **Also let Claude change who did a job, patrol or shift** (1 Dec 2026) | `activity:officer` | `set_activity_officer` — put one of our officers on a job, patrol visit or shift as the one who did it, or take them off. Their pay for done work is worked out again. |
+
+Nothing else writes; there is no other write scope.
 
 What Claude never gets, by construction (the tools never select these fields):
 
 - `AccessInstruction` — alarm/padlock codes (encrypted *and* legacy plaintext columns), lockbox ids, entry steps, hazards
 - `User.passwordHash`, Telegram link codes/chat ids, `Shift.publicToken` (duty links), `Shift.linkPhone`
 - `AlarmEvent.rawBody` (only zone + subject are shared)
-- Money for office staff (finance, compliance and the customer/partner directory are admin-only tools)
+- Money for office staff (finance, compliance and the customer/partner directory are admin-only tools); the officer tools give no amounts to anyone
 
 ## How someone connects
 
@@ -88,13 +95,19 @@ All tools are annotated `readOnlyHint: true`, `destructiveHint: false` (so Claud
 | `review_shift_rounds` | **Admin** | `reviewShiftRounds` in `lib/fastfieldImport.ts`: static / dog-handler shifts that started in a UK date window (default the last 7 days, at most 31; optional site filter), each with the FastField reports linked to it, checked with the robot's own rules — the report's **typed** time fits the shift (30-minute allowance), it's at the shift's site, whether it names the shift's officer, and what the rules would do (keep / move to another shift there it fits / take off; "can't check" with no typed time) — plus waiting reports at the site whose typed time fits the shift. `onlyProblems` (default true) lists only shifts with something to look at. Full ids for the link tools. No report answers. |
 | `link_fastfield_report_to_shift` | **Admin + `fastfield:link`** | Put a FastField report on a shift, moving it off the shift it's on (if any): `unlinkReportFromShift` then `linkReportToShift(byHand)` in the admin's name ("… (via Claude)"), with the reason in the report's note and both shifts' history (`fastfield_unlinked` with `via: "claude"`, `fastfield_linked`). A hand link: the robot leaves it. Refuses a report on a job or patrol visit. Says whether the report's typed time fits the new shift. |
 | `unlink_fastfield_report_from_shift` | **Admin + `fastfield:link`** | Take a report off its shift (`unlinkReportFromShift`): its round goes, it waits in Needs linking, taken off by a person so the robot won't relink it; a `fastfield_unlinked` history line with the reason. |
+| `review_callout_officers` | Admin, Office | The daily check's "who did the callouts" (`lib/calloutOfficers.ts`) for jobs scheduled in a UK date window (default the last 7 days, at most 31; optional site filter). Each job done or under way is judged against the officer's own report, who was on the rota then and who usually does the site (its last 120 days of jobs, or its postcode area's). It returns the officer it's on, the verdict (fits / no officer / looks wrong / nothing to go on — a job on the company account counts as no officer), the officer expected and why, who was on the rota, and the site's usual officers with their share of its jobs. `onlyProblems` (default true). No money. |
+| `set_activity_officer` | **Admin + `activity:officer`** | `setActivityOfficer` in `lib/officerAssignment.ts`, as the daily check's **Change to …** button does. Finds the activity by id (job, patrol visit or shift) or partner reference, and the officer by id or name (whole, else a unique part; "nobody" takes the officer off). Only our own active officers; never cancelled or partner-handled work. Done work: the officer's pay for it is worked out again (cleared when taken off); the customer's bill isn't touched. Work not started moves between Open and Assigned. An `officer_changed` history line with the admin's id, `via: "claude"` and the reason ("… (via Claude)"). Says whether the pay was worked out; no amounts. |
 | `review_fastfield` | **Admin** | `/admin/fastfield`: reports filed in a UK date window (default the last 30 days, at most 92) by status — linked and created by the robot vs by hand (a hand link by the report's `linkedByHand` flag; a job made by hand by its `fastfield_created` history line naming the person, or, for jobs made before that history, a "… created by …" note), set aside, waiting — and `waitingRobotTries`: the waiting reports the robot still tries by itself (form set to On, not taken off its activity — one a person took off waits for a person, one the robot took off only goes back on a shift). Only those are dry-run, newest first, up to `limit` (default 60, at most 150): the import's own `decide()` under today's rules (preview, nothing written), the site typed vs matched, and work at that site within 24 h (or the nearest site to the GPS fix). A note says when time ran out before every one was checked. No report answers. `reviewFastField` in `lib/fastfieldImport.ts`. |
 
 Name filters (site, customer, partner, officer, region) accept part of a name; results report which names matched, and a filter that matches nothing returns a readable error. The admin-only **hidden accounts** declutter applies exactly as in the app: to ops tools only for admins, and always to finance.
 
 ## Business rules & invariants
 
-- **Read-only, except FastField shift links.** No tool writes anything except its own audit row — apart from the two FastField shift-link tools, which are registered only for an admin whose grant has `fastfield:link` (granted only when that admin ticks the box on the consent screen; existing connections keep read-only until reconnected with the box ticked). They're annotated `readOnlyHint: false`, act exactly as a person on Admin → FastField would (hand links, history with the admin's name), and the server instructions tell Claude to use them only when asked. Any other write action needs a new scope, annotations, consent-screen wording and a deliberate decision — not a quiet extra tool.
+- **Read-only, except FastField shift links and who did what.** No tool writes anything except its own audit row — apart from:
+  - the two FastField shift-link tools, registered only for an admin whose grant has `fastfield:link`;
+  - `set_activity_officer`, registered only for an admin whose grant has `activity:officer`.
+
+  Each scope is granted only when that admin ticks its box on the consent screen. Existing connections keep what they had until reconnected with the box ticked. These tools are annotated `readOnlyHint: false` and act exactly as a person in the app would: hand links and the daily check's **Change to …**, with history in the admin's name. The server instructions tell Claude to use them only when asked. Any other write action needs a new scope, annotations, consent-screen wording and a deliberate decision — not a quiet extra tool.
 - **Never select `AccessInstruction`** (or password/token fields) in a tool. Use explicit `select`s, never `include` on `Site`/`User`/`Shift`.
 - **Dates mean the scheduled UK day** (house rule) — use `resolveDayRange` / `parseUkDay` from `tools/common.ts` (strict: `2026-13-45` is rejected, not rolled over).
 - **Role parity with the app:** a person sees through Claude no more than their own login shows them. Admin-only tools aren't even listed for office staff.
