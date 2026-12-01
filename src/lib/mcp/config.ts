@@ -14,14 +14,24 @@ export const MCP_PATH = "/api/mcp";
 export const MCP_SCOPE = "ops:read";
 
 /**
- * The one write scope: change which shift a FastField report is on (put it on
- * a shift, move it to another, take it off one) — nothing else. Only for an
+ * Write scope 1: change which shift a FastField report is on (put it on a
+ * shift, move it to another, take it off one) — nothing else. Only for an
  * admin, and only when they tick it on the consent screen; every change is a
- * hand link recorded in the shift's history with their name. Any other write
- * action would be a new, deliberate product decision (a new scope and its own
- * consent wording), never a quiet extra tool.
+ * hand link recorded in the shift's history with their name.
+ *
+ * Any other write action is a new, deliberate product decision (a new scope
+ * and its own consent wording), never a quiet extra tool.
  */
 export const MCP_FASTFIELD_LINK_SCOPE = "fastfield:link";
+
+/**
+ * Write scope 2 (the owner asked for it, Dec 2026): change who did a job,
+ * patrol visit or shift — put one of our officers on it or take them off —
+ * nothing else. Only for an admin who ticks it on the consent screen. The
+ * officer's pay for done work is worked out again, and every change is
+ * recorded in the activity's history with the admin's name (officerAssignment.ts).
+ */
+export const MCP_OFFICER_SCOPE = "activity:officer";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
 export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
@@ -112,7 +122,7 @@ export function authorizationServerMetadata() {
     authorization_response_iss_parameter_supported: true,
     // offline_access only signals "please send a refresh token" — one is
     // always issued anyway.
-    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, "offline_access"],
+    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, "offline_access"],
   };
 }
 
@@ -121,7 +131,7 @@ export function protectedResourceMetadata() {
   return {
     resource: mcpResourceUrl(),
     authorization_servers: [issuerUrl()],
-    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE],
+    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE],
     bearer_methods_supported: ["header"],
     resource_name: CONNECTOR_NAME,
   };

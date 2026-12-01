@@ -177,7 +177,9 @@ export default async function AuthorizePage({
           <ul className="list-disc pl-5 space-y-1">
             <li>
               Create, change or delete anything
-              {isAdmin ? " — unless you tick the box below, and then only which shift a FastField report is on" : ""}
+              {isAdmin
+                ? " — unless you tick a box below, and then only which shift a FastField report is on, or who did a job, patrol or shift"
+                : ""}
             </li>
             <li>See alarm, padlock or lockbox codes, or anyone&rsquo;s password</li>
             <li>See anything your own account can&rsquo;t</li>
@@ -207,8 +209,23 @@ export default async function AuthorizePage({
                 <br />
                 When you ask it to, Claude can put a FastField report on a shift, move it to another
                 shift, or take it off one. Each change counts as linked by hand (the robot leaves it
-                alone) and is recorded in the shift&rsquo;s history with your name. It can&rsquo;t
-                change anything else.
+                alone) and is recorded in the shift&rsquo;s history with your name. This changes
+                only which shift a report is on.
+              </span>
+            </label>
+          )}
+          {isAdmin && (
+            <label className="mb-4 flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" name="activity_officer" value="1" className="mt-1 h-4 w-4 shrink-0" />
+              <span>
+                <span className="font-medium text-slate-900">
+                  Also let Claude change who did a job, patrol or shift
+                </span>
+                <br />
+                When you ask it to, Claude can put one of your officers on a job, patrol visit or
+                shift as the one who did it, or take them off. Their pay for finished work is worked
+                out again from their rates, and each change is recorded in its history with your
+                name. This changes only who did the work.
               </span>
             </label>
           )}

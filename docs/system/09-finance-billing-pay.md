@@ -159,6 +159,8 @@ When an activity is created **with a fixed unit and a known account**, billing +
 ### 4. Officer pay (`calculatePay` / `payForOfficer`)
 `payForOfficer(officerId, service, duration)` loads that officer's rates plus company defaults (`officerId = null`) and runs `calculatePay`, where a **per-officer rate beats the company default** for the same service. Same `PER_HOUR`/excess/`no_rate` semantics as billing. Pay is written **only when an internal officer attended** — partner-handled activity leaves `paidAmount` null and carries its cost on `partnerChargeToUsAmount` instead.
 
+**Changing who did done work** (`setActivityOfficer` in `lib/officerAssignment.ts` — the daily check, its **Change to …** / **Undo** buttons, and Claude's `set_activity_officer`): the pay is worked out again for the new officer exactly as completing it did (same service, minutes — a shift's 30-minute-rounded payable minutes when it has them — and accounting date), or cleared when the officer is taken off. Only the pay: the customer's bill is never touched. Payroll follows, since it groups `paidAmount` by the officer on the work. See [`19-daily-check.md`](./19-daily-check.md#who-did-the-callouts).
+
 ### 5. Payroll export (`buildPayrollReport` → CSV)
 `buildPayrollReport(from, to)` (`payroll.ts`) produces one row per active `OFFICER`/`DISPATCHER` (including zero-pay officers, so gaps are visible):
 - **Retainer** = the officer's `PER_MONTH` `OfficerRate` (per-officer, else company default; `ANNUAL_SUBSCRIPTION` accepted as legacy) × `monthsBetween(from,to)` (partial months count as whole).

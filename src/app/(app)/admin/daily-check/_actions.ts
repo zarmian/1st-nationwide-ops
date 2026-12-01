@@ -6,6 +6,43 @@ import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authz";
 import { fail, ok, okVoid, type ActionResult } from "@/lib/actionResult";
 import { recipientsFrom, runDailyCheck } from "@/lib/dailyCheck";
+import { isUuid } from "@/lib/clientPreview";
+import { setActivityOfficer } from "@/lib/officerAssignment";
+
+/**
+ * "Change to …" / "Undo" on a callout the daily check listed: put the officer
+ * on the job (or take them off) — only while its officer is still the one
+ * the page showed. Pay and history follow (setActivityOfficer).
+ */
+export async function setCalloutOfficer(input: {
+  jobId: string;
+  officerId: string | null;
+  expectCurrent: string | null;
+}): Promise<ActionResult<{ message: string }>> {
+  const me = await requireAdmin();
+  const { jobId, officerId, expectCurrent } = input;
+  if (!isUuid(jobId) || (officerId && !isUuid(officerId)) || (expectCurrent && !isUuid(expectCurrent))) {
+    return fail("That doesn't look right — refresh the page and try again.");
+  }
+  const res = await setActivityOfficer({
+    kind: "job",
+    id: jobId,
+    officerId,
+    byUserId: me.id,
+    source: "office",
+    reason: "From the daily check",
+    expectCurrent,
+  });
+  if (!res.ok) return fail(res.error);
+  revalidatePath("/admin/daily-check");
+  return ok({
+    message: !res.changed
+      ? "Nothing to change — it's already like that."
+      : res.to
+        ? `Now on ${res.to.name}${res.payRecalculated ? "; their pay for it is worked out" : ""}.`
+        : `${res.from?.name ?? "The officer"} taken off it.`,
+  });
+}
 
 const Settings = z.object({
   enabled: z.boolean(),

@@ -14,6 +14,13 @@
  *   - Incidents: Claude reads the reports and lists real incidents / security
  *     issues (keyword scan if Claude isn't configured).
  *   - Syncs: whether Nexus, Keyholding and FastField have synced lately.
+ *   - Who did the callouts: each job on the officer who should have done it
+ *     (calloutOfficers.ts — their report, the rota, who usually does the
+ *     site). The one change the check makes: a job with no officer — or on
+ *     the company account ("1st Nationwide Security"), which isn't a person —
+ *     gets the one its report or the rota points to (setActivityOfficer, so
+ *     their pay follows, with a history line). One whose officer looks wrong,
+ *     or that only "usually" fits, is listed for a person.
  *
  * A check covers activities from the end of the last morning check up to an
  * hour before the FastField robot's latest run, so every activity is checked
@@ -29,6 +36,8 @@ import { extractFacts, pickOfficer, type FastFieldAnswer } from "@/lib/fastfield
 import { matchSite, type SiteCandidate } from "@/lib/telegramCallout";
 import { NEXUS_PARTNER_NAME } from "@/lib/nexusImport";
 import { resolveKeyholdingCustomer } from "@/lib/keyholdingJobs";
+import { JOB_CHECK_SELECT, checkJobs, jobForCheck, loadOfficerCheckContext, rotaSpan } from "@/lib/calloutOfficers";
+import { setActivityOfficer } from "@/lib/officerAssignment";
 import {
   familyOf,
   findDuplicatePairs,
@@ -72,6 +81,25 @@ export type IncidentFinding = {
   summary: string;
 };
 export type SyncFinding = { name: string; lastSeen: string | null; stale: boolean };
+export type OfficerFinding = {
+  jobId: string;
+  siteName: string;
+  type: string;
+  /** ISO: when it was done (else scheduled). */
+  at: string;
+  /** filled: the check put this officer on it (it had none); suggest: it has
+   *  none and this officer usually does the site; check: its officer looks
+   *  wrong. "None" includes the company's own account (calloutOfficers.ts). */
+  action: "filled" | "suggest" | "check";
+  /** Its officer before the check (for filled: the one replaced). */
+  currentId: string | null;
+  current: string | null;
+  /** It was on the company account ("1st Nationwide Security"), not a person. */
+  companyAccount?: boolean;
+  suggestedId: string;
+  suggested: string;
+  why: string;
+};
 
 export type DailyCheckFindings = {
   period: { from: string; until: string };
@@ -89,6 +117,8 @@ export type DailyCheckFindings = {
   claudeNote: string | null;
   reportsRead: number;
   syncs: SyncFinding[];
+  /** Who did the callouts (checks before Dec 2026 don't have it). */
+  officers?: OfficerFinding[];
 };
 
 export type DailyCheckCounts = {
@@ -98,6 +128,10 @@ export type DailyCheckCounts = {
   unmatched: number;
   incidents: number;
   staleSyncs: number;
+  /** Callouts whose officer needs a look (missing and unsure, or looks wrong). */
+  officers?: number;
+  /** Callouts the check put an officer on. */
+  officersFilled?: number;
   /** Everything that needs a look. */
   total: number;
 };
@@ -509,6 +543,18 @@ export async function runDailyCheck(opts: {
     missing.splice(100);
   }
 
+  // 2b. Who did the callouts: each job of ours done in the period on the
+  //     officer who should have done it. A job with no officer gets the one
+  //     its report or the rota points to; the rest that don't fit are listed.
+  const officerFindings = await checkOfficers(
+    (jobs as JobRow[])
+      .filter((j) => j.siteId && !j.handledByPartnerId && inPeriod(jobMain(j), from, until))
+      .map((j) => j.id),
+    from,
+    until,
+    now,
+  );
+
   // 3–4. FastField reports that came in since the last morning check.
   const lastCron = await prisma.dailyCheck.findFirst({
     where: { trigger: "cron" },
@@ -639,7 +685,9 @@ export async function runDailyCheck(opts: {
     const userText =
       `Findings from the checks so far: ${counts0.duplicates} possible duplicate records, ` +
       `${counts0.missing} activities with no report, ${counts0.reportIssues} reports with problems ` +
-      `(GPS, site name, form or officer), ${counts0.unmatched} reports waiting to be linked by hand` +
+      `(GPS, site name, form or officer), ${counts0.unmatched} reports waiting to be linked by hand, ` +
+      `${officerFindings.filter((o) => o.action === "filled").length} callouts given the officer the rota or their report points to, ` +
+      `${officerFindings.filter((o) => o.action !== "filled").length} callouts whose officer looks wrong or is missing` +
       (staleNames.length ? `, and these syncs haven't run lately: ${staleNames.join(", ")}` : "") +
       `.\n\n${reports.length} reports came in since the last check` +
       (reports.length > toRead.length ? ` (the newest ${toRead.length} are below)` : "") +
@@ -703,8 +751,10 @@ export async function runDailyCheck(opts: {
     claudeNote,
     reportsRead: reports.length,
     syncs,
+    officers: officerFindings,
   };
   const staleSyncs = syncs.filter((s) => s.stale).length;
+  const officerLooks = officerFindings.filter((o) => o.action !== "filled").length;
   const counts: DailyCheckCounts = {
     duplicates: duplicates.length,
     missing: missing.length,
@@ -712,7 +762,10 @@ export async function runDailyCheck(opts: {
     unmatched: unmatchedReports,
     incidents: incidents.length,
     staleSyncs,
-    total: duplicates.length + missing.length + findings.reportIssues.length + incidents.length + staleSyncs,
+    officers: officerLooks,
+    officersFilled: officerFindings.length - officerLooks,
+    total:
+      duplicates.length + missing.length + findings.reportIssues.length + incidents.length + staleSyncs + officerLooks,
   };
 
   const row = await prisma.dailyCheck.create({
@@ -750,6 +803,70 @@ export async function runDailyCheck(opts: {
     }
   }
   return { id: row.id, counts, emailed };
+}
+
+// ── Who did the callouts ──────────────────────────────────────────────────
+
+/** At most this many jobs get an officer filled in per run (a safety cap). */
+const MAX_FILLS = 100;
+
+/**
+ * Each of these jobs against its report, the rota and who usually does its
+ * site (calloutOfficers.ts). A job with no officer whose report or the rota
+ * says who gets that officer (setActivityOfficer: pay worked out, history
+ * line, never over a change someone made meanwhile). The rest that don't fit
+ * come back for a person: no officer and only "usually" (suggest), or an
+ * officer who looks wrong (check).
+ */
+async function checkOfficers(jobIds: string[], from: Date, until: Date, now: Date): Promise<OfficerFinding[]> {
+  if (!jobIds.length) return [];
+  const rows = await prisma.job.findMany({
+    where: { id: { in: jobIds }, status: { not: "CANCELLED" }, handledByPartnerId: null },
+    select: { ...JOB_CHECK_SELECT, type: true, createdAt: true, site: { select: { name: true, postcode: true } } },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const jobs = rows.map(jobForCheck).filter((j): j is NonNullable<ReturnType<typeof jobForCheck>> => j !== null);
+  const span = rotaSpan(jobs, from, until);
+  const ctx = await loadOfficerCheckContext(span.from, span.until, now);
+  const verdicts = checkJobs(jobs, ctx);
+  const out: OfficerFinding[] = [];
+  let fills = 0;
+  for (const v of verdicts) {
+    if (v.verdict.kind !== "fill" && v.verdict.kind !== "check") continue;
+    const job = byId.get(v.jobId)!;
+    const base = {
+      jobId: v.jobId,
+      siteName: job.site?.name ?? "Unknown site",
+      type: job.type,
+      at: v.at.toISOString(),
+      currentId: v.assignedId,
+      current: v.assignedId ? ctx.name(v.assignedId) : null,
+      ...(v.onCompanyAccount ? { companyAccount: true } : {}),
+      suggestedId: v.verdict.officerId,
+      suggested: ctx.name(v.verdict.officerId),
+      why: v.why,
+    };
+    if (v.verdict.kind === "fill" && v.verdict.sure && fills < MAX_FILLS) {
+      const res = await setActivityOfficer({
+        kind: "job",
+        id: v.jobId,
+        officerId: v.verdict.officerId,
+        byUserId: null,
+        source: "daily_check",
+        reason: `Daily check: ${v.why}`,
+        // Never over a change someone made since the check read it.
+        expectCurrent: v.assignedId,
+      });
+      if (res.ok && res.changed) {
+        fills++;
+        out.push({ ...base, action: "filled" });
+        continue;
+      }
+    }
+    out.push({ ...base, action: v.verdict.kind === "check" ? "check" : "suggest" });
+  }
+  const order = { check: 0, suggest: 1, filled: 2 } as const;
+  return out.sort((a, b) => order[a.action] - order[b.action] || a.at.localeCompare(b.at)).slice(0, 200);
 }
 
 // ── The email ─────────────────────────────────────────────────────────────
@@ -837,6 +954,28 @@ export function dailyCheckEmail(
         `${link(`/admin/fastfield/${r.reportId}`, `${r.siteName ?? "Unknown site"}, ${r.at ? formatDateTime(r.at) : "no time typed"}`)} (${esc(r.form)}): ${esc(r.issues.join(" "))}`,
     ),
     f.reportIssues.slice(0, 25).map((r) => `${r.siteName ?? "Unknown site"} (${r.form}): ${r.issues.join(" ")}`),
+  );
+  const officers = f.officers ?? [];
+  const where = (o: OfficerFinding) =>
+    `${o.siteName}, ${formatDateTime(o.at)} (${typeWord(o.type).toLowerCase()})`;
+  const companyNote = (o: OfficerFinding) => (o.companyAccount && o.current ? `${o.current} (the company account)` : null);
+  const officerLine = (o: OfficerFinding) =>
+    o.action === "check"
+      ? `on ${o.current ?? "nobody"} — ${o.suggested} fits better. ${o.why}`
+      : o.action === "suggest"
+        ? `${companyNote(o) ? `on ${companyNote(o)}` : "no officer"} — probably ${o.suggested}. ${o.why}`
+        : `${o.suggested} put on it${companyNote(o) ? ` instead of ${companyNote(o)}` : ""}. ${o.why}`;
+  const looks = officers.filter((o) => o.action !== "filled");
+  const filled = officers.filter((o) => o.action === "filled");
+  section(
+    `Callouts on the wrong officer, or with no one (${looks.length})`,
+    looks.slice(0, 25).map((o) => `${link(`/dispatch/${o.jobId}`, where(o))}: ${esc(officerLine(o))}`),
+    looks.slice(0, 25).map((o) => `${where(o)}: ${officerLine(o)}`),
+  );
+  section(
+    `Officer filled in by the check (${filled.length})`,
+    filled.slice(0, 25).map((o) => `${link(`/dispatch/${o.jobId}`, where(o))}: ${esc(officerLine(o))}`),
+    filled.slice(0, 25).map((o) => `${where(o)}: ${officerLine(o)}`),
   );
   const stale = f.syncs.filter((s) => s.stale);
   section(

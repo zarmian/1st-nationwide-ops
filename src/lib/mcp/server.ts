@@ -13,7 +13,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { loadHiddenScope } from "@/lib/hiddenAccounts";
-import { CONNECTOR_NAME, MCP_FASTFIELD_LINK_SCOPE } from "./config";
+import { CONNECTOR_NAME, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE } from "./config";
+import { reviewCalloutOfficersTool, setActivityOfficerTool } from "./tools/officers";
 import type { McpPrincipal } from "./oauth";
 import {
   ACTIVITY_KINDS,
@@ -45,7 +46,7 @@ import {
 
 const VERSION = "1.0.0";
 
-function instructions(isAdmin: boolean, canLink: boolean): string {
+function instructions(isAdmin: boolean, canLink: boolean, canSetOfficer: boolean): string {
   return [
     "Read-only access to the operations system of 1st Nationwide Security Services (UK): sites, scheduled patrols and VPIs, lock/unlocks, alarm responses, callouts, static guarding shifts, keys and officers" +
       (isAdmin ? ", plus officer compliance, customers/partners and finance." : "."),
@@ -55,9 +56,15 @@ function instructions(isAdmin: boolean, canLink: boolean): string {
     "Name filters match part of a name; results say which names were matched. Alarm, padlock and lockbox codes, entry steps, passwords and duty links are never available here.",
     ...(canLink
       ? [
-          "This connection may also change which shift a FastField report is on (link_fastfield_report_to_shift, unlink_fastfield_report_from_shift) — nothing else. Only do it when the user asks; check with review_shift_rounds first and say what you'll change. Each change is a hand link the robot leaves alone, recorded in the shift's history with the user's name and your reason.",
+          "This connection may also change which shift a FastField report is on (link_fastfield_report_to_shift, unlink_fastfield_report_from_shift). Only do it when the user asks; check with review_shift_rounds first and say what you'll change. Each change is a hand link the robot leaves alone, recorded in the shift's history with the user's name and your reason.",
         ]
       : []),
+    ...(canSetOfficer
+      ? [
+          "This connection may also change who did a job, patrol visit or shift (set_activity_officer) — put one of our officers on it or take them off. Only do it when the user asks; check with review_callout_officers or get_activity first and say what you'll change. The officer's pay for finished work is worked out again from their rates, and each change is recorded in the activity's history with the user's name and your reason.",
+        ]
+      : []),
+    ...(canLink || canSetOfficer ? ["Nothing else can be changed through this connection."] : []),
   ].join("\n");
 }
 
@@ -68,9 +75,10 @@ const READ_ONLY = {
   openWorldHint: false,
 } as const;
 
-/** The FastField shift-link tools: they change data (reversibly — a link can
- *  be moved or taken off again), only in this app. */
-const CHANGES_SHIFT_LINKS = {
+/** The write tools (FastField shift links, who did a job): they change data
+ *  (reversibly — a link can be moved or taken off, an officer changed back),
+ *  only in this app. */
+const CHANGES_RECORDS = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: true,
@@ -92,8 +100,10 @@ const dateArg = z
 
 export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer> {
   const isAdmin = principal.role === "ADMIN";
-  // The one write scope (FastField shift links), for admins who ticked it.
+  // The write scopes, for admins who ticked them on the consent screen:
+  // FastField shift links, and who did a job.
   const canLink = isAdmin && principal.scopes.includes(MCP_FASTFIELD_LINK_SCOPE);
+  const canSetOfficer = isAdmin && principal.scopes.includes(MCP_OFFICER_SCOPE);
   const ctx: ToolContext = {
     principal,
     isAdmin,
@@ -103,26 +113,35 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
 
   const server = new McpServer(
     { name: CONNECTOR_NAME, version: VERSION },
-    { instructions: instructions(isAdmin, canLink) },
+    { instructions: instructions(isAdmin, canLink, canSetOfficer) },
   );
 
-  /** Register a read-only tool with audit logging and friendly errors
-   *  (`writes`: one of the FastField shift-link tools — only registered for
-   *  an admin whose connection has the `fastfield:link` scope). */
+  /** Register a tool with audit logging and friendly errors. Read-only
+   *  unless `writes` names its write scope: "fastfield_link" (the FastField
+   *  shift-link tools, scope `fastfield:link`) or "officer" (who did a job,
+   *  scope `activity:officer`) — then only registered for an admin whose
+   *  connection has that scope. */
   function tool<Shape extends z.ZodRawShape>(
     name: string,
-    meta: { title: string; description: string; input: Shape; adminOnly?: boolean; writes?: boolean },
+    meta: {
+      title: string;
+      description: string;
+      input: Shape;
+      adminOnly?: boolean;
+      writes?: "fastfield_link" | "officer";
+    },
     run: (args: z.objectOutputType<Shape, z.ZodTypeAny>) => Promise<unknown>,
   ) {
     if (meta.adminOnly && !isAdmin) return;
-    if (meta.writes && !canLink) return;
+    if (meta.writes === "fastfield_link" && !canLink) return;
+    if (meta.writes === "officer" && !canSetOfficer) return;
     server.registerTool(
       name,
       {
         title: meta.title,
         description: meta.description,
         inputSchema: meta.input,
-        annotations: { title: meta.title, ...(meta.writes ? CHANGES_SHIFT_LINKS : READ_ONLY) },
+        annotations: { title: meta.title, ...(meta.writes ? CHANGES_RECORDS : READ_ONLY) },
       },
       (async (args: z.objectOutputType<Shape, z.ZodTypeAny>) => {
         const started = Date.now();
@@ -420,7 +439,7 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
       description:
         "Put a FastField report on a static / dog-handler shift — moving it off the shift it's on, if any. It's a hand link: the robot leaves it there, even outside the shift's time. Recorded in the shift's history with the user's name and the reason. Not for a report on a job or patrol visit (change those in the app). Only when the user asks; check with review_shift_rounds first.",
       adminOnly: true,
-      writes: true,
+      writes: "fastfield_link",
       input: {
         reportId: z.string().describe("The report's full id (review_shift_rounds reportId)."),
         shiftId: z.string().describe("The shift's full id (review_shift_rounds shiftId)."),
@@ -437,13 +456,50 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
       description:
         "Take a FastField report off the shift it's on. Its patrol round on the shift goes, and the report waits in Needs linking (Admin → FastField); the robot won't link it again — a person (or link_fastfield_report_to_shift) does. Recorded in the shift's history with the user's name and the reason. Only when the user asks.",
       adminOnly: true,
-      writes: true,
+      writes: "fastfield_link",
       input: {
         reportId: z.string().describe("The report's full id (review_shift_rounds reportId)."),
         reason: z.string().min(3).max(300).describe("Why, in a few words — kept in the shift's history."),
       },
     },
     (a) => unlinkReportFromShiftTool(ctx, a),
+  );
+
+  // ── Who did what ─────────────────────────────────────────────────────────
+
+  tool(
+    "review_callout_officers",
+    {
+      title: "Check callouts are on the right officer",
+      description:
+        "Jobs (callouts, alarm responses, lock-ups, unlocks…) scheduled in a UK date window (default the last 7 days; up to 31) and done or under way, each checked the way the daily check does: the officer's own report on it first; else whoever usually does the site (its jobs over the last 120 days, or its postcode area's when it has few) and was on the rota (North / South Mobile) then; else the one officer who does most of it. A job on the company account (1st Nationwide Security) counts as having no officer — it isn't a person. Says the officer it's on, the one expected and why, who was on the rota, and who usually does the site. By default only jobs with no officer or one that looks wrong; onlyProblems=false lists all. Work a partner handled isn't included. No money.",
+      input: {
+        from: dateArg.optional().describe("First UK day the jobs are scheduled on (YYYY-MM-DD). Default 6 days ago."),
+        to: dateArg.optional().describe("Last UK day (YYYY-MM-DD). Default today."),
+        site: z.string().max(120).optional().describe("Part of a site's name, its code or postcode."),
+        onlyProblems: z.boolean().optional().describe("Only jobs with no officer or one that looks wrong (default true)."),
+        limit: z.number().int().min(1).max(300).optional().describe("Jobs to list (default 80)"),
+      },
+    },
+    (a) => reviewCalloutOfficersTool(ctx, { ...a, limit: clampLimit(a.limit, 80, 300) }),
+  );
+
+  tool(
+    "set_activity_officer",
+    {
+      title: "Change who did a job, patrol or shift",
+      description:
+        "Put one of our officers on a job, patrol visit or shift as the one who did it — replacing whoever is on it — or take them off (officer: \"none\"). For finished work their pay for it is worked out again from their rates (the customer's bill isn't touched). Recorded in its history with the user's name and the reason. Not for work a partner handled, or cancelled work. Only when the user asks; check with review_callout_officers or get_activity first.",
+      adminOnly: true,
+      writes: "officer",
+      input: {
+        id: z.string().optional().describe("The job's, patrol visit's or shift's full id."),
+        reference: z.string().max(60).optional().describe("Or a partner reference: LINK-123456, J21634508."),
+        officer: z.string().min(2).max(120).describe("The officer's name (or part of it, if it fits only one), their id, or \"none\"."),
+        reason: z.string().min(3).max(300).describe("Why, in a few words — kept in the history."),
+      },
+    },
+    (a) => setActivityOfficerTool(ctx, a),
   );
 
   // ── Finance (admin) ──────────────────────────────────────────────────────

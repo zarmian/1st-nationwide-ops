@@ -111,10 +111,15 @@ describe("checkAuthorizeRequest", () => {
   });
 });
 
-describe("grantedScope: the one write scope is opt-in", () => {
-  it("grants only the read scope unless an admin ticked FastField shift links", () => {
+describe("grantedScope: each write scope is opt-in", () => {
+  it("grants only the read scope unless an admin ticked a write scope", () => {
     expect(grantedScope()).toBe("ops:read");
-    expect(grantedScope({ fastfieldLink: false })).toBe("ops:read");
+    expect(grantedScope({ fastfieldLink: false, officer: false })).toBe("ops:read");
     expect(grantedScope({ fastfieldLink: true })).toBe("ops:read fastfield:link");
+  });
+
+  it("adds who-did-a-job only when ticked, alone or with shift links", () => {
+    expect(grantedScope({ officer: true })).toBe("ops:read activity:officer");
+    expect(grantedScope({ fastfieldLink: true, officer: true })).toBe("ops:read fastfield:link activity:officer");
   });
 });

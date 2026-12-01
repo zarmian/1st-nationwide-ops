@@ -10,6 +10,7 @@ Every morning the app looks over everything since the last check and tells the o
 | **Possible duplicates** | The same visit recorded twice at a site. The motivating case was **Swail House**: our patrol schedule makes a 22:00 visit, and the Nexus imports added a stub for the same patrol (window 19:00–23:00). The Nexus imports now link such patrols to the visit, and merge the stubs they made before. So a Nexus pair listed here is one someone has worked on (marked ⚠). Another case is a callout logged by the office that was also made from a FastField report. |
 | **Missing reports** | Our own officers' jobs, patrols and static / dog-handler shifts with no report attached. A report can be a FormSubmission, a FastField report, or a shift check-in. Work reported in a partner's own app is left out: `reportedViaPartnerApp`, partner-handled work, Nexus sites, Keyholding sites, and Keyholding customer sites. This section runs only once at least one FastField form is **On**. |
 | **FastField report problems** | The phone's GPS was more than 500 m from the site, or beyond the site's own geofence if that is larger. The typed site name reads like a different site, or the typed postcode is another site's. The form doesn't fit the job (a patrol form on a callout, a callout form on a patrol or shift, an unlock on a lock-up). The named officer isn't on the staff list, so pay can't be matched. |
+| **Who did the callouts** | Each callout, alarm response, lock-up, unlock and other job of ours that was done in the period, checked against who should have done it: the officer's own report on it, who was on the rota then, and who usually does the site. A job with **no officer** — or on the company account, **1st Nationwide Security**, which isn't a person — gets the officer its report or the rota points to (*Filled in*, with **Undo**). A job whose officer **looks wrong**, or with no officer where only "who usually does it" is known, is listed with a **Change to …** button. See [Who did the callouts](#who-did-the-callouts) below. |
 | **Syncs** | When FastField, Nexus and Keyholding last synced. A sync is flagged *late* after 8 hours, which is two missed 4-hourly runs. Also shows how many FastField reports are waiting to be linked by hand. |
 
 Claude also writes a 2–3 sentence **overview** at the top: how the day went and what to look at first.
@@ -28,9 +29,11 @@ Migration `20261018180000_daily_check`, additive.
 | File | Role |
 |---|---|
 | `src/lib/dailyCheckRules.ts` | Pure rules: `findDuplicatePairs`, `reportIssues`, `keywordIncidents`, `reportText`. Tests: `dailyCheckRules.test.ts`. |
-| `src/lib/dailyCheck.ts` | `runDailyCheck`: works out the period, loads jobs, visits, shifts and reports, asks Claude, saves the row and emails it (`dailyCheckEmail`). |
+| `src/lib/dailyCheck.ts` | `runDailyCheck`: works out the period, loads jobs, visits, shifts and reports, checks who did the callouts (`checkOfficers`), asks Claude, saves the row and emails it (`dailyCheckEmail`). |
+| `src/lib/calloutOfficers.ts` | Who should have done a job: learns who usually does each site and postcode area, reads the rota, and judges each job (`checkJobs`). Tests: `calloutOfficers.test.ts`. Also used by the Claude connector's `review_callout_officers`. |
+| `src/lib/officerAssignment.ts` | `setActivityOfficer`: the one way the officer on a job, patrol visit or shift is changed by the check, its page and Claude — pay worked out again, a history line, never over someone's change. |
 | `src/app/api/cron/daily-check/route.ts` | The morning cron, `30 6 * * *` UTC (07:30 BST / 06:30 GMT), which runs after the 05:07 portal syncs. |
-| `src/app/(app)/admin/daily-check/*` | The page: settings (on/off, recipients), **Run the check now**, the latest or a chosen check, and the history. |
+| `src/app/(app)/admin/daily-check/*` | The page: settings (on/off, recipients), **Run the check now**, the latest or a chosen check, and the history. `setCalloutOfficer` (in `_actions.ts`) and `OfficerFix` are the **Change to …** / **Undo** buttons. |
 | `src/lib/anthropic.ts` | `extractWithTool`: a single forced tool call that returns `{ overview, incidents[] }`. |
 | `src/lib/email.ts` | Sending, via Resend. |
 
@@ -50,17 +53,18 @@ Migration `20261018180000_daily_check`, additive.
    - **Pairing:** each record pairs once, closest first. So a site with two patrols a night pairs each with its own Nexus activity.
    - A job that stands for its own visit (`Job.patrolVisitId`) is never paired with that visit.
 4. **Missing reports.** Activities in the period with no report, as described in the table above.
-5. **Reports.**
+5. **Who did the callouts** (`checkOfficers`). Our jobs done in the period (not partner-handled, not cancelled, not still waiting) are judged as described [below](#who-did-the-callouts). Sure ones with no officer are filled in, at most 100 a run. The rest that don't fit are listed, wrong ones first, at most 200.
+6. **Reports.**
    - Every FastField report that came in since the last morning run (not set aside) is checked with `reportIssues`.
    - Claude reads up to the 200 newest. It gets each report's written answers and Yes/No answers, but not photos, signatures, GPS or links.
-6. **Save and email.**
+7. **Save and email.**
    - The row is saved.
    - The morning run emails the recipients, unless the check is switched off, no recipient is set, or email isn't configured.
    - The email lists up to 25 items per section, with links into the app.
 
 ## Business rules & invariants
 
-- **Read-only.** The check never changes an activity or report; it only reports what it finds.
+- **Read-only, with one exception.** The check never changes a report. It changes an activity only to fill in the officer on a job that has none (or is on the company account), when the officer's report or the rota says who. Everything else it only reports.
 - **Noise control:**
   - "Missing reports" waits until FastField import is on.
   - Partner-app work is left out.
@@ -70,6 +74,43 @@ Migration `20261018180000_daily_check`, additive.
   - The server logs only error codes.
   - Findings stay in the app's own database and the office email.
 - **Cost.** One Claude call a day, plus one for each **Run the check now**.
+
+## Who did the callouts
+
+How a job is judged (`lib/calloutOfficers.ts`):
+
+1. **The report.** The officer who sent its `/submit` report, or the officer a FastField report on it names (by SIA number, else name). That decides it.
+2. **Who usually does the site, and who was on the rota.**
+   - From the last **120 days** of jobs, the app learns which officers do each site.
+   - A site with fewer than 3 jobs is judged by its **postcode area** (BR, SE, RG…) instead, once the area has 5.
+   - An officer with at least **20%** of the site's jobs is one of its usual officers.
+   - Of those, the one on the rota when the job was done is expected, the busiest first. The rota is North or South Mobile: day 09:00–18:00, night 18:00–09:00, 24-hour 09:00–09:00, UK time.
+3. **Who usually does it, alone.** With none of them on the rota, one officer with at least **60%** of the site's jobs is expected. This is a weaker sign.
+
+**When it was done** is the time the job was started, else finished. If that is more than **12 hours** from its scheduled time, the scheduled time is used and the rota isn't. That happens, for example, when an import marks the job done days later. Without the rota, the job can only get step 1 or step 3, so at most a suggestion. The rota is read around the jobs' own times, not just the check's period.
+
+Then:
+
+| The job | What the check does |
+|---|---|
+| No officer (or the company account), and the report or the rota says who | Puts that officer on it — **Filled in**. Their pay for it is worked out from their rates (own rate, else the company default). |
+| No officer, and only step 3 points to someone | Lists it — **No officer — probably X** — with **Change to X**. |
+| An officer, and the report or the rota points to someone else | Lists it — **Looks wrong** — with **Change to X**. Never changed by itself. |
+| An officer who is one of the site's usual officers, when only step 3 is known | Fits. |
+| Nothing to go on (a new site in a new area, nobody on the rota) | Left alone. |
+
+- **Only our own active officers** (role Officer) are ever expected. Never office staff, and never someone who has left.
+- **The company account.**
+  - "1st Nationwide Security" is an officer account that isn't a person. FastField reports sent from the shared company login, and callouts logged without a name, land on it.
+  - It's never learned from or expected, and a job on it counts as having no officer.
+  - It's recognised by name (`isCompanyAccount`: the word "Nationwide").
+- **Changing the officer** (`setActivityOfficer` — the check, its buttons and Claude all use it):
+  - Done work: the new officer's pay for it is worked out again, the same way completing it does (same service, minutes and accounting date). Taking the officer off clears it. The customer's bill is never touched.
+  - Work not started yet moves between Open and Assigned, as in Dispatch.
+  - Cancelled and partner-handled work isn't changed.
+  - Every change writes an `officer_changed` history line, saved together with the change. It records from, to, how (`daily_check`, `office` or `claude`), the reason, and whether the pay was worked out again.
+  - It only changes the officer if it is still the one that was seen. So a person's change in the meantime is never overwritten, and a second run changes nothing more.
+- **Undo** on a filled-in job puts it back as it was (no officer, or the company account) and takes the pay with it.
 
 ## Extension points & gotchas
 
@@ -82,3 +123,9 @@ Migration `20261018180000_daily_check`, additive.
 - **Sync health.** The Nexus line uses the newest Nexus job stub's update time. Patrols that link to a visit don't touch a stub. A quiet spell with only such patrols could therefore show *late* while the sync is fine. Alarm responses and other activities still make stubs, so this is unlikely.
 - **Partner apps.** The "reported elsewhere" partners are found by name: `NEXUS_PARTNER_NAME`, any partner whose name contains "keyholding", and the Keyholding customer. A new partner whose app our officers fill in would need adding.
 - **Claude model.** It uses `ANTHROPIC_MODEL`, or the default in `lib/anthropic.ts`, the same as the Telegram bot.
+- **Who did the callouts.**
+  - The learning counts every job of ours with an officer, the period's own included. A site where the office often picks the wrong officer will learn some of that; the report always wins over it.
+  - Rota rows from the older region-based rota (before Nov 2026) still count as "on the rota" for older dates.
+  - The thresholds (`LEARN_DAYS`, `MIN_SITE_JOBS`, `MIN_AREA_JOBS`, `USUAL_SHARE`, `MAIN_SHARE`) are at the top of `calloutOfficers.ts`.
+  - A second company-style account would need "Nationwide" in its name, or a change to `isCompanyAccount`.
+  - Checks saved before this section existed say "This check ran before callouts were checked for the right officer."

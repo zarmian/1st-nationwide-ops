@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime, formatTimeAgo } from "@/lib/dates";
 import { roleLabel } from "@/lib/roleLabel";
-import { mcpResourceUrl } from "@/lib/mcp/config";
+import { MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, mcpResourceUrl } from "@/lib/mcp/config";
 import { getConnectorSettings } from "@/lib/mcp/oauth";
 import { DisconnectButton } from "./_components/DisconnectButton";
 import { OfficeStaffToggle } from "./_components/OfficeStaffToggle";
@@ -27,6 +27,8 @@ const TOOL_LABEL: Record<string, string> = {
   review_shift_rounds: "FastField on shifts",
   link_fastfield_report_to_shift: "Linked a FastField report to a shift",
   unlink_fastfield_report_from_shift: "Took a FastField report off a shift",
+  review_callout_officers: "Callouts on the right officer",
+  set_activity_officer: "Changed who did a job",
 };
 
 /** Compact "filter: value" summary of what Claude looked up. */
@@ -36,6 +38,16 @@ function describeArgs(args: unknown): string {
     .filter(([, v]) => v !== undefined && v !== null && v !== "")
     .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
     .join(" · ");
+}
+
+/** What a connection may change besides looking things up (its consent-screen boxes). */
+function canChangeText(scope: string): string {
+  const s = new Set(scope.split(/\s+/));
+  const can = [
+    s.has(MCP_FASTFIELD_LINK_SCOPE) ? "which shift a FastField report is on" : null,
+    s.has(MCP_OFFICER_SCOPE) ? "who did a job, patrol or shift" : null,
+  ].filter((x): x is string => x !== null);
+  return can.length ? `Can also change ${can.join(", and ")}.` : "Looks things up only.";
 }
 
 export default async function ClaudeConnectorPage() {
@@ -52,6 +64,7 @@ export default async function ClaudeConnectorPage() {
         redirectHost: true,
         createdAt: true,
         lastUsedAt: true,
+        scope: true,
         user: { select: { name: true, role: true } },
       },
     }),
@@ -87,7 +100,7 @@ export default async function ClaudeConnectorPage() {
         title="Claude"
         backHref="/admin"
         backLabel="Admin"
-        subtitle="Connect Claude (claude.ai, the Claude apps or Claude Code) to this system so you can ask it about sites, jobs, patrols, alarms, keys, officers and finance. Claude can only look things up — it can't change anything — and it never sees alarm, padlock or lockbox codes or passwords."
+        subtitle="Connect Claude (claude.ai, the Claude apps or Claude Code) to this system so you can ask it about sites, jobs, patrols, alarms, keys, officers and finance. Claude can only look things up, unless an admin ticks a box when connecting that also lets it change which shift a FastField report is on, or who did a job, patrol or shift. It never sees alarm, padlock or lockbox codes or passwords."
       />
 
       <div className="card p-5 space-y-3">
@@ -152,6 +165,7 @@ export default async function ClaudeConnectorPage() {
                     · connected {formatDateTime(c.createdAt)} · last used{" "}
                     {c.lastUsedAt ? formatTimeAgo(c.lastUsedAt) : "never"}
                   </div>
+                  <div className="text-xs text-slate-600">{canChangeText(c.scope)}</div>
                 </div>
                 <DisconnectButton grantId={c.id} who={c.user.name} />
               </li>
