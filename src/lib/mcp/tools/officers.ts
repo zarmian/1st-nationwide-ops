@@ -19,6 +19,7 @@ import {
   jobForCheck,
   loadOfficerCheckContext,
   postcodeArea,
+  rotaSpan,
   usualFor,
 } from "@/lib/calloutOfficers";
 import { setActivityOfficer, type ActivityKind } from "@/lib/officerAssignment";
@@ -63,12 +64,11 @@ export async function reviewCalloutOfficersTool(
     orderBy: { scheduledFor: "asc" },
     take: 2000,
   });
-  const check = await loadOfficerCheckContext(range.fromDate, range.toDate, ctx.now);
+  const toCheck = jobs.map(jobForCheck).filter((j): j is NonNullable<ReturnType<typeof jobForCheck>> => j !== null);
+  const span = rotaSpan(toCheck, range.fromDate, range.toDate);
+  const check = await loadOfficerCheckContext(span.from, span.until, ctx.now);
   const byId = new Map(jobs.map((j) => [j.id, j]));
-  const rows = checkJobs(
-    jobs.map(jobForCheck).filter((j): j is NonNullable<ReturnType<typeof jobForCheck>> => j !== null),
-    check,
-  );
+  const rows = checkJobs(toCheck, check);
   const tally = { checked: rows.length, fits: 0, noOfficer: 0, looksWrong: 0, nothingToGoOn: 0 };
   for (const r of rows) {
     if (r.verdict.kind === "ok") tally.fits++;

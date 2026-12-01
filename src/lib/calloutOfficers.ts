@@ -35,7 +35,11 @@ export const USUAL_SHARE = 0.2;
 /** One officer doing at least this share is "the" usual officer. */
 export const MAIN_SHARE = 0.6;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** A done time further than this from the job's scheduled time is when it was
+ *  recorded (an import marking it done days later), not when it was done. */
+export const MAX_DONE_DRIFT_MS = 12 * HOUR_MS;
 
 // ── Areas and what's usual ─────────────────────────────────────────────────
 
@@ -157,12 +161,22 @@ export function judge(assignedId: string | null, expected: Expected, usual: Usua
 }
 
 /** Why, in plain words, for the email, the page and Claude. */
-export function verdictWhy(v: Verdict, names: (id: string) => string, onShift: string[]): string {
+export function verdictWhy(
+  v: Verdict,
+  names: (id: string) => string,
+  onShift: string[],
+  /** False when the job's time was too unclear to look at the rota. */
+  rotaUsed = true,
+): string {
   if (v.kind !== "fill" && v.kind !== "check") return "";
   const who = names(v.officerId);
   if (v.how === "report") return `${who}'s report is on it.`;
   if (v.how === "rota") return `${who} usually does this site and was on the rota then.`;
-  const rota = onShift.length ? ` (on the rota then: ${onShift.map(names).join(", ")})` : " (nobody on the rota then)";
+  const rota = !rotaUsed
+    ? " (when it was done isn't clear, so the rota wasn't used)"
+    : onShift.length
+      ? ` (on the rota then: ${onShift.map(names).join(", ")})`
+      : " (nobody on the rota then)";
   return `${who} usually does this site${rota}.`;
 }
 
@@ -174,6 +188,9 @@ export type JobForCheck = {
   postcode: string | null;
   /** When it was done (else scheduled). */
   at: Date;
+  /** False when the recorded done time is far from the schedule (see
+   *  MAX_DONE_DRIFT_MS): `at` is then the schedule, and the rota isn't used. */
+  timeSure: boolean;
   assignedToUserId: string | null;
   /** Officers who sent a /submit report on it. */
   submitterIds: string[];
@@ -204,7 +221,7 @@ export type OfficerCheckContext = {
 };
 
 /** What the check needs: past jobs to learn from, the rota around the
- *  period, and our active officers. */
+ *  given span (the jobs' own times — see rotaSpan), and our active officers. */
 export async function loadOfficerCheckContext(from: Date, until: Date, now = new Date()): Promise<OfficerCheckContext> {
   const since = new Date(now.getTime() - LEARN_DAYS * DAY_MS);
   const [officers, history, rota] = await Promise.all([
@@ -259,6 +276,14 @@ export async function loadOfficerCheckContext(from: Date, until: Date, now = new
   };
 }
 
+/** The span to load the rota for: the jobs' own times (a job can be checked
+ *  later than it was done), else the given period. */
+export function rotaSpan(jobs: { at: Date }[], from: Date, until: Date): { from: Date; until: Date } {
+  if (!jobs.length) return { from, until };
+  const t = jobs.map((j) => j.at.getTime());
+  return { from: new Date(Math.min(...t)), until: new Date(Math.max(...t)) };
+}
+
 /** Judge each job against the report, the rota and who usually does its site. */
 export function checkJobs(jobs: JobForCheck[], ctx: OfficerCheckContext): OfficerCheckRow[] {
   const officerIds = new Set(ctx.officers.map((o) => o.id));
@@ -275,7 +300,8 @@ export function checkJobs(jobs: JobForCheck[], ctx: OfficerCheckContext): Office
           )
           .find((id): id is string => id !== null) ?? null);
     const usual = usualFor(ctx.patterns, j.siteId, postcodeArea(j.postcode));
-    const onShift = onShiftAt(ctx.windows, j.at);
+    // Who was on the rota — only when we know when it was done.
+    const onShift = j.timeSure ? onShiftAt(ctx.windows, j.at) : [];
     // On the company account = no person on it yet.
     const onCompanyAccount = j.assignedToUserId != null && ctx.companyIds.has(j.assignedToUserId);
     const assigned = onCompanyAccount ? null : j.assignedToUserId;
@@ -287,7 +313,7 @@ export function checkJobs(jobs: JobForCheck[], ctx: OfficerCheckContext): Office
       assignedId: j.assignedToUserId,
       onCompanyAccount,
       verdict,
-      why: verdictWhy(verdict, ctx.name, onShift),
+      why: verdictWhy(verdict, ctx.name, onShift, j.timeSure),
       onShift,
     };
   });
@@ -326,13 +352,18 @@ export function jobForCheck(j: {
   fastfieldReports: { submittedAt: Date; answers: unknown }[];
 }): JobForCheck | null {
   if (!UNDER_WAY_OR_DONE.has(j.status) && !j.startedAt && !j.completedAt) return null;
-  const at = j.startedAt ?? j.completedAt ?? j.scheduledFor ?? j.createdAt ?? null;
+  const done = j.startedAt ?? j.completedAt;
+  // A done time far from the schedule is when it was recorded, not done.
+  const drifted =
+    done != null && j.scheduledFor != null && Math.abs(done.getTime() - j.scheduledFor.getTime()) > MAX_DONE_DRIFT_MS;
+  const at = drifted ? j.scheduledFor : (done ?? j.scheduledFor ?? j.createdAt ?? null);
   if (!j.siteId || !at) return null;
   return {
     id: j.id,
     siteId: j.siteId,
     postcode: j.site?.postcode ?? null,
     at,
+    timeSure: !drifted,
     assignedToUserId: j.assignedToUserId,
     submitterIds: j.formSubmissions.map((s) => s.submittedByUserId).filter((x): x is string => Boolean(x)),
     fastfield: j.fastfieldReports,

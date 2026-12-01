@@ -11,6 +11,7 @@ import {
   learnPatterns,
   onShiftAt,
   postcodeArea,
+  rotaSpan,
   rotaWindow,
   usualFor,
   verdictWhy,
@@ -186,7 +187,14 @@ describe("checkJobs", () => {
     companyIds: new Set([COMPANY]),
     name,
   };
-  const base = { siteId: "south-1", postcode: "BR6 0JB", at: at("2026-11-24T22:00:00Z"), submitterIds: [], fastfield: [] };
+  const base = {
+    siteId: "south-1",
+    postcode: "BR6 0JB",
+    at: at("2026-11-24T22:00:00Z"),
+    timeSure: true,
+    submitterIds: [],
+    fastfield: [],
+  };
 
   it("expects the south officer on the night rota for a south site", () => {
     const [row] = checkJobs([{ ...base, id: "j1", assignedToUserId: null }], ctx);
@@ -251,6 +259,19 @@ describe("checkJobs", () => {
     expect(row.verdict).toMatchObject({ kind: "fill", officerId: RIA, how: "rota" });
   });
 
+  it("doesn't use the rota when it isn't clear when the job was done", () => {
+    const [row] = checkJobs([{ ...base, id: "j8", assignedToUserId: null, timeSure: false }], ctx);
+    // South One is shared (no one does 60%), so without the rota there's no guess.
+    expect(row.onShift).toEqual([]);
+    expect(row.verdict).toEqual({ kind: "unknown" });
+    const [west] = checkJobs(
+      [{ ...base, id: "j9", siteId: "west-1", postcode: "RG1 1AA", assignedToUserId: null, timeSure: false }],
+      ctx,
+    );
+    expect(west.verdict).toEqual({ kind: "fill", officerId: WES, how: "usual", sure: false });
+    expect(west.why).toBe("Wes Test usually does this site (when it was done isn't clear, so the rota wasn't used).");
+  });
+
   it("leaves a job on a person alone when they fit", () => {
     const [row] = checkJobs([{ ...base, id: "j7", assignedToUserId: RIA }], ctx);
     expect(row.onCompanyAccount).toBe(false);
@@ -288,6 +309,28 @@ describe("jobForCheck", () => {
   it("takes work under way or done, at the time it was done", () => {
     expect(jobForCheck({ ...job, status: "APPROVED" })?.at).toEqual(job.scheduledFor);
     const started = new Date("2026-11-24T22:10:00Z");
-    expect(jobForCheck({ ...job, status: "ASSIGNED", startedAt: started })?.at).toEqual(started);
+    expect(jobForCheck({ ...job, status: "ASSIGNED", startedAt: started })).toMatchObject({ at: started, timeSure: true });
+  });
+
+  it("goes by the schedule when the done time is far from it (recorded later)", () => {
+    const late = new Date("2026-11-27T15:00:00Z");
+    expect(jobForCheck({ ...job, status: "APPROVED", startedAt: late, completedAt: late })).toMatchObject({
+      at: job.scheduledFor,
+      timeSure: false,
+    });
+    // Done early but within 12 hours: that's when it was done.
+    const early = new Date("2026-11-24T12:30:00Z");
+    expect(jobForCheck({ ...job, status: "APPROVED", startedAt: early })).toMatchObject({ at: early, timeSure: true });
+  });
+});
+
+describe("rotaSpan", () => {
+  it("covers the jobs' own times, else the period", () => {
+    const from = new Date("2026-11-24T00:00:00Z");
+    const until = new Date("2026-11-25T00:00:00Z");
+    expect(rotaSpan([], from, until)).toEqual({ from, until });
+    const a = new Date("2026-11-20T05:00:00Z");
+    const b = new Date("2026-11-24T22:00:00Z");
+    expect(rotaSpan([{ at: b }, { at: a }], from, until)).toEqual({ from: a, until: b });
   });
 });

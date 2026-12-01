@@ -36,7 +36,7 @@ import { extractFacts, pickOfficer, type FastFieldAnswer } from "@/lib/fastfield
 import { matchSite, type SiteCandidate } from "@/lib/telegramCallout";
 import { NEXUS_PARTNER_NAME } from "@/lib/nexusImport";
 import { resolveKeyholdingCustomer } from "@/lib/keyholdingJobs";
-import { JOB_CHECK_SELECT, checkJobs, jobForCheck, loadOfficerCheckContext } from "@/lib/calloutOfficers";
+import { JOB_CHECK_SELECT, checkJobs, jobForCheck, loadOfficerCheckContext, rotaSpan } from "@/lib/calloutOfficers";
 import { setActivityOfficer } from "@/lib/officerAssignment";
 import {
   familyOf,
@@ -820,18 +820,15 @@ const MAX_FILLS = 100;
  */
 async function checkOfficers(jobIds: string[], from: Date, until: Date, now: Date): Promise<OfficerFinding[]> {
   if (!jobIds.length) return [];
-  const [rows, ctx] = await Promise.all([
-    prisma.job.findMany({
-      where: { id: { in: jobIds }, status: { not: "CANCELLED" }, handledByPartnerId: null },
-      select: { ...JOB_CHECK_SELECT, type: true, createdAt: true, site: { select: { name: true, postcode: true } } },
-    }),
-    loadOfficerCheckContext(from, until, now),
-  ]);
+  const rows = await prisma.job.findMany({
+    where: { id: { in: jobIds }, status: { not: "CANCELLED" }, handledByPartnerId: null },
+    select: { ...JOB_CHECK_SELECT, type: true, createdAt: true, site: { select: { name: true, postcode: true } } },
+  });
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const verdicts = checkJobs(
-    rows.map(jobForCheck).filter((j): j is NonNullable<ReturnType<typeof jobForCheck>> => j !== null),
-    ctx,
-  );
+  const jobs = rows.map(jobForCheck).filter((j): j is NonNullable<ReturnType<typeof jobForCheck>> => j !== null);
+  const span = rotaSpan(jobs, from, until);
+  const ctx = await loadOfficerCheckContext(span.from, span.until, now);
+  const verdicts = checkJobs(jobs, ctx);
   const out: OfficerFinding[] = [];
   let fills = 0;
   for (const v of verdicts) {

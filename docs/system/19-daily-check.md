@@ -87,6 +87,8 @@ How a job is judged (`lib/calloutOfficers.ts`):
    - Of those, the one on the rota when the job was done is expected, the busiest first. The rota is North or South Mobile: day 09:00–18:00, night 18:00–09:00, 24-hour 09:00–09:00, UK time.
 3. **Who usually does it, alone.** With none of them on the rota, one officer with at least **60%** of the site's jobs is expected. This is a weaker sign.
 
+**When it was done** is the time the job was started, else finished. If that is more than **12 hours** from its scheduled time, the scheduled time is used and the rota isn't. That happens, for example, when an import marks the job done days later. Without the rota, the job can only get step 1 or step 3, so at most a suggestion. The rota is read around the jobs' own times, not just the check's period.
+
 Then:
 
 | The job | What the check does |
