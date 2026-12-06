@@ -29,6 +29,7 @@ import {
   jobHiddenAnd,
   siteRefHiddenAnd,
 } from "@/lib/hiddenAccounts";
+import { loadStandingPay, type StandingPay } from "@/lib/standingPay";
 
 export const dynamic = "force-dynamic";
 
@@ -489,9 +490,17 @@ export default async function FinancePage({
     o.activities++;
     o.paid += Number(s.paidAmount ?? 0);
   }
-  const officerRows = Array.from(officerByKey.values()).sort(
-    (a, b) => b.paid - a.paid,
-  );
+  // Standing pay (South Mobile rota shifts, retainers, adjustments — as
+  // payroll): not tied to an account, so it's its own line in the account
+  // P&L, and its own column per officer.
+  const standing = await loadStandingPay(fromDate, toDate);
+  for (const sp of standing.rows) officerBucket(sp.officerId, sp.name);
+  const officerRows = Array.from(officerByKey.values())
+    .map((o) => {
+      const sp = standing.byOfficer.get(o.id);
+      return { ...o, standing: sp?.total ?? 0, unpricedShifts: sp?.unpricedShifts ?? 0 };
+    })
+    .sort((a, b) => b.paid + b.standing - (a.paid + a.standing));
 
   // Partner P&L: per-partner split between
   //   asCustomer       = jobs/visits where the partner is the bill-to
@@ -660,7 +669,8 @@ export default async function FinancePage({
     _sum: { net: true },
   });
   const overheads = Number(costAgg._sum.net ?? 0);
-  const grossMargin = pnlTotals.billed - pnlTotals.paid;
+  const allOfficerPay = pnlTotals.paid + standing.totals.total;
+  const grossMargin = pnlTotals.billed - allOfficerPay;
   const netProfit = grossMargin - overheads;
 
   // Revenue by service line — where the money in this range actually came
@@ -866,7 +876,7 @@ export default async function FinancePage({
           tone="indigo"
           label="Gross margin"
           value={fmtMoney2(grossMargin)}
-          hint="billed − officer pay"
+          hint="billed − officer pay, standing pay included"
           icon={Scale}
         />
         <StatCard
@@ -981,7 +991,9 @@ export default async function FinancePage({
             P&amp;L by account
           </h2>
           <p className="text-xs text-slate-500">
-            Billed minus officer pay, per customer / partner. Only counts
+            Billed minus officer pay, per customer / partner. Standing pay
+            (rota shifts, retainers, pay adjustments) isn't tied to an
+            account, so it's a line of its own. Only counts
             visits + jobs that have been completed by the officer in the
             selected range ({fromDate.toLocaleDateString("en-GB", { timeZone: "Europe/London" })} →{" "}
             {toDate.toLocaleDateString("en-GB", { timeZone: "Europe/London" })}). Scheduled work doesn't
@@ -1060,27 +1072,44 @@ export default async function FinancePage({
                 </td>
               </tr>
             )}
-            {pnlRows.length > 0 && (
+            {standing.totals.total !== 0 && (
+              <tr>
+                <td className="text-slate-700">
+                  Standing pay
+                  <span className="block text-xs text-slate-500">
+                    {standingPayParts(standing)} — not tied to an account
+                  </span>
+                </td>
+                <td className="col-num text-slate-400">—</td>
+                <td className="col-num text-slate-400">—</td>
+                <td className="col-num text-slate-600">{fmtMoney2(standing.totals.total)}</td>
+                <td className="col-num font-medium text-red-600">
+                  {fmtMoney2(-standing.totals.total)}
+                </td>
+                <td className="col-num text-slate-400">—</td>
+              </tr>
+            )}
+            {(pnlRows.length > 0 || standing.totals.total !== 0) && (
               <tr className="bg-slate-50 font-medium">
                 <td className="text-brand-navy">Total</td>
                 <td className="col-num">{pnlTotals.activities}</td>
                 <td className="col-num">{fmtMoney2(pnlTotals.billed)}</td>
                 <td className="col-num text-slate-700">
-                  {fmtMoney2(pnlTotals.paid)}
+                  {fmtMoney2(allOfficerPay)}
                 </td>
                 <td
                   className={
                     "col-num " +
-                    (pnlTotals.billed - pnlTotals.paid >= 0
+                    (pnlTotals.billed - allOfficerPay >= 0
                       ? "text-brand-navy"
                       : "text-red-600")
                   }
                 >
-                  {fmtMoney2(pnlTotals.billed - pnlTotals.paid)}
+                  {fmtMoney2(pnlTotals.billed - allOfficerPay)}
                 </td>
                 <td className="col-num text-xs text-slate-600">
                   {pnlTotals.billed > 0
-                    ? `${(((pnlTotals.billed - pnlTotals.paid) / pnlTotals.billed) * 100).toFixed(0)}%`
+                    ? `${(((pnlTotals.billed - allOfficerPay) / pnlTotals.billed) * 100).toFixed(0)}%`
                     : "—"}
                 </td>
               </tr>
@@ -1305,12 +1334,31 @@ function TopSitesCard({
   );
 }
 
+/** "£1,200.00 rota shifts · £1,500.00 retainers · −£50.00 adjustments" — the non-zero parts. */
+function standingPayParts(sp: StandingPay): string {
+  return [
+    sp.totals.southShiftPay ? `${fmtMoney2(sp.totals.southShiftPay)} rota shifts` : null,
+    sp.totals.retainer ? `${fmtMoney2(sp.totals.retainer)} retainers` : null,
+    sp.totals.adjustments ? `${fmtMoney2(sp.totals.adjustments)} adjustments` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function OfficerPnlTable({
   rows,
   from,
   to,
 }: {
-  rows: { id: string; name: string; activities: number; paid: number }[];
+  rows: {
+    id: string;
+    name: string;
+    activities: number;
+    paid: number;
+    /** Standing pay: rota shifts, retainer, adjustments. */
+    standing: number;
+    unpricedShifts: number;
+  }[];
   from: Date;
   to: Date;
 }) {
@@ -1318,8 +1366,10 @@ function OfficerPnlTable({
     (acc, r) => ({
       activities: acc.activities + r.activities,
       paid: acc.paid + r.paid,
+      standing: acc.standing + r.standing,
+      unpriced: acc.unpriced + r.unpricedShifts,
     }),
-    { activities: 0, paid: 0 },
+    { activities: 0, paid: 0, standing: 0, unpriced: 0 },
   );
   return (
     <div className="card overflow-hidden">
@@ -1327,8 +1377,10 @@ function OfficerPnlTable({
         <div>
           <h2 className="font-semibold text-brand-navy">Officers</h2>
           <p className="text-xs text-slate-500">
-            Per-officer activity count and pay. Click an officer to see
-            their activities in the selected range.
+            Per-officer activity count and pay: for the work done, and standing
+            pay (South Mobile rota shifts, retainers, pay adjustments — as
+            payroll). Click an officer to see their activities in the selected
+            range.
           </p>
         </div>
       </div>
@@ -1343,7 +1395,9 @@ function OfficerPnlTable({
             <tr>
               <th>Officer</th>
               <th className="col-num">Activities</th>
-              <th className="col-num">Pay</th>
+              <th className="col-num">Pay for work</th>
+              <th className="col-num">Standing pay</th>
+              <th className="col-num">Total</th>
             </tr>
           </thead>
           <tbody>
@@ -1359,16 +1413,32 @@ function OfficerPnlTable({
                 </td>
                 <td className="col-num">{r.activities}</td>
                 <td className="col-num">{fmtMoney2(r.paid)}</td>
+                <td className="col-num">
+                  {r.standing ? fmtMoney2(r.standing) : "—"}
+                </td>
+                <td className="col-num font-medium">{fmtMoney2(r.paid + r.standing)}</td>
               </tr>
             ))}
             <tr className="bg-slate-50 font-medium">
               <td className="text-slate-600">Total</td>
               <td className="col-num">{total.activities}</td>
               <td className="col-num">{fmtMoney2(total.paid)}</td>
+              <td className="col-num">{fmtMoney2(total.standing)}</td>
+              <td className="col-num">{fmtMoney2(total.paid + total.standing)}</td>
             </tr>
           </tbody>
         </table>
         </div>
+      )}
+      {total.unpriced > 0 && (
+        <p className="px-4 py-2 text-xs text-amber-700 border-t border-slate-100">
+          {total.unpriced} South Mobile {total.unpriced === 1 ? "shift has" : "shifts have"} no
+          per-shift rate yet, so {total.unpriced === 1 ? "it pays" : "they pay"} nothing here — set it on{" "}
+          <Link href="/admin/officer-rates" className="underline hover:text-amber-900">
+            officer pay rates
+          </Link>
+          .
+        </p>
       )}
     </div>
   );

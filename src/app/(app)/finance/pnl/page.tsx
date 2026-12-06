@@ -23,11 +23,18 @@ type LineDef = {
   deduct?: boolean;
   strong?: boolean;
   net?: boolean;
+  /** A part of the line above: indented, shown as a plain amount. */
+  sub?: boolean;
+  /** Left out when it's nothing in both periods. */
+  hideIfZero?: boolean;
 };
 
 const LINES: LineDef[] = [
   { label: "Revenue", key: "revenue" },
   { label: "Officer pay", key: "officerPay", deduct: true },
+  { label: "for jobs, patrols and shifts", key: "officerPayWork", sub: true },
+  { label: "standing pay: rota shifts and retainers", key: "standingPay", sub: true },
+  { label: "pay adjustments", key: "payAdjustments", sub: true, hideIfZero: true },
   { label: "Subcontractors", key: "subcontractors", deduct: true },
   { label: "Gross profit", key: "grossProfit", strong: true },
   { label: "Overheads", key: "overheads", deduct: true },
@@ -162,8 +169,19 @@ export default async function PnlPage({
               {LINES.map((l) => {
                 const cur = r.current[l.key];
                 const prev = r.previous[l.key];
+                if (l.hideIfZero && !cur && !prev) return null;
                 const show = (n: number) =>
                   l.deduct ? `− ${formatMoney(Math.abs(n))}` : formatMoney(n);
+                if (l.sub) {
+                  return (
+                    <tr key={l.key} className="text-xs text-slate-500">
+                      <td className="pl-8">{l.label}</td>
+                      <td className="col-num">{formatMoney(cur)}</td>
+                      <td className="col-num">{formatMoney(prev)}</td>
+                      <td className="col-num">{pctChange(cur, prev)}</td>
+                    </tr>
+                  );
+                }
                 return (
                   <tr
                     key={l.key}
@@ -236,6 +254,13 @@ export default async function PnlPage({
             <strong>Revenue</strong> is billed activity in the period;{" "}
             <strong>officer pay</strong> and <strong>subcontractor</strong>{" "}
             charges are the direct cost of that work.
+          </li>
+          <li>
+            <strong>Officer pay</strong> is the full cost, as payroll pays it:
+            the pay for each job, patrol and shift, plus standing pay (South
+            Mobile rota shifts at their per-shift rate, and monthly retainers
+            counted day by day, so a part month shows the days so far) and any
+            pay adjustments.
           </li>
           <li>
             <strong>Overheads</strong> are the net value of supplier costs by

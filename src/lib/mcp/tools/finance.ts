@@ -39,7 +39,7 @@ export async function getFinanceSummary(
     period: { from: range.from, to: range.to },
     comparedWith: { from: ukDate(pnl.prevFrom), to: ukDate(pnl.prevTo) },
     basis:
-      "Management P&L, ex VAT, by the date work was scheduled for. Revenue = billed activity; gross profit = revenue − officer pay − subcontractor charges; net = gross − overheads (supplier costs).",
+      "Management P&L, ex VAT, by the date work was scheduled for. Revenue = billed activity; officer pay = pay for the jobs, patrols and shifts done (officerPayWork) + standing pay (South Mobile rota shifts at their per-shift rate and monthly retainers counted day by day, as payroll) + pay adjustments; gross profit = revenue − officer pay − subcontractor charges; net = gross − overheads (supplier costs).",
     current: pnl.current,
     previous: pnl.previous,
     revenueByService: pnl.revenueByService,

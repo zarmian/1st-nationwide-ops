@@ -509,7 +509,7 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
     {
       title: "Finance summary",
       description:
-        "Management P&L for a UK date window (default this month to date) against the previous period of the same length: revenue, officer pay, subcontractor charges, gross profit, overheads and net profit (ex VAT, by scheduled date), revenue by service, and money owed to us with ageing and the biggest balances.",
+        "Management P&L for a UK date window (default this month to date) against the previous period of the same length: revenue, officer pay (pay for work done, standing pay — rota shifts and retainers — and pay adjustments, each shown), subcontractor charges, gross profit, overheads and net profit (ex VAT, by scheduled date), revenue by service, and money owed to us with ageing and the biggest balances.",
       adminOnly: true,
       input: {
         from: dateArg.optional(),

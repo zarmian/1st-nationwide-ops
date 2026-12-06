@@ -165,6 +165,14 @@ When an activity is created **with a fixed unit and a known account**, billing +
 
 **Changing who did done work** (`setActivityOfficer` in `lib/officerAssignment.ts` — the daily check, its **Change to …** / **Undo** buttons, and Claude's `set_activity_officer`): the pay is worked out again for the new officer exactly as completing it did (same service, minutes — a shift's 30-minute-rounded payable minutes when it has them — and accounting date), or cleared when the officer is taken off. Only the pay: the customer's bill is never touched. Payroll follows, since it groups `paidAmount` by the officer on the work. See [`19-daily-check.md`](./19-daily-check.md#who-did-the-callouts).
 
+### 4a. Standing pay in Finance (`loadStandingPay`, `lib/standingPay.ts`)
+Officers are paid for being on duty as well as for each job. Finance counts that **standing pay** so its officer pay is the full cost, the same as payroll and the payslips:
+- **South Mobile rota shifts.** Shifts that have started, at their per-shift rate. This uses `loadSouthShiftPay`, as payroll does.
+- **Monthly retainers.** The person's own `PER_MONTH` rate, else the company default, for active officers and office staff, as payroll. The retainer is **added day by day**: each UK day of the window, up to today, counts the month's amount ÷ its days. A whole past month is the full retainer, which is what payroll pays. The current month shows the days so far. (Payroll counts a part month as a whole one, because it's for paying people.)
+- **Pay adjustments** dated in the window, as payroll.
+
+It isn't tied to any customer or site. So the account P&L shows it as a line of its own, and the hidden-accounts declutter doesn't apply to it. For a whole past month, Finance's officer pay equals payroll's grand total.
+
 ### 5. Payroll export (`buildPayrollReport` → CSV)
 `buildPayrollReport(from, to)` (`payroll.ts`) produces one row per active `OFFICER`/`DISPATCHER` (including zero-pay officers, so gaps are visible):
 - **Retainer** = the officer's `PER_MONTH` `OfficerRate` (per-officer, else company default; `ANNUAL_SUBSCRIPTION` accepted as legacy) × `monthsBetween(from,to)` (partial months count as whole).
@@ -175,9 +183,10 @@ When an activity is created **with a fixed unit and a known account**, billing +
 
 ### 6. P&L (`/finance`)
 `finance/page.tsx` (admin-only, default range = current month) reads snapshots over the scheduled-date window, counting **only completed work** (`status=COMPLETED` visits/shifts, `completedAt`-set non-cancelled jobs):
-- KPIs: earned today / in range / previous same-length period, with % delta; 14-day billed sparkline via raw SQL over `departedAt`/`completedAt`/`actualEndedAt`.
-- **P&L by account** (customer / partner / unassigned): `profit = billed − paid`; for shifts, `partnerChargeToUsAmount` is folded into `paid` so profit reflects real outgoings whether an officer or a subcontractor did the work. Jobs fall back to the **site's** customer/partner when the job's own column is null.
-- Officer table (pay per officer), **two-sided partner** table (`asCustomer` = billed to them; `asSubcontractor` = billed to our end customer), top sites by revenue/activity, revenue by service and by region.
+- KPIs: earned today / in range / previous same-length period, with % delta; 14-day billed sparkline via raw SQL over `departedAt`/`completedAt`/`actualEndedAt`. **Gross margin** and **net profit** deduct all officer pay, standing pay included (section 4a).
+- **P&L by account** (customer / partner / unassigned): `profit = billed − paid`; for shifts, `partnerChargeToUsAmount` is folded into `paid` so profit reflects real outgoings whether an officer or a subcontractor did the work. Jobs fall back to the **site's** customer/partner when the job's own column is null. **Standing pay** (rota shifts, retainers, adjustments) is its own row before the total, since it belongs to no account; the total includes it.
+- **Officer table**: activities, **pay for work**, **standing pay** and the **total** per person. It lists people with standing pay but no jobs (e.g. North Mobile on a retainer), and notes South Mobile shifts that have no per-shift rate yet. Each officer's page (`/finance/officers/[id]`) shows a **Standing pay** card with its parts.
+- **Two-sided partner** table (`asCustomer` = billed to them; `asSubcontractor` = billed to our end customer), top sites by revenue/activity, revenue by service and by region.
 
 ### 7. Billing / pay exceptions (`/finance/exceptions`)
 `loadBillingExceptions(from, to)` (`financeExceptions.ts`) scans completed work in the window and flags rows with **no customer bill** (`billedAmount` null) or **no officer pay** (own officer attended, `paidAmount` null). Work reported in a partner's app (Nexus, Keyholding) **is included**: they pay us for it, so a missing bill there is missing money too. Usually it's a Nexus site with no rate for the service, or a job with **no site matched** (chip *No site*; fix it on the job's Edit page). A job the robots flagged as a possible duplicate isn't billed until the office decides (chip *Possible duplicate*). Shift jobs and jobs tied to a visit bill elsewhere and aren't flagged for a bill. Read-only. The fix is a rate; the nightly catch-up then bills the last 35 days, or **Bill missing** does it straight away.
@@ -227,7 +236,7 @@ When an activity is created **with a fixed unit and a known account**, billing +
 `loadContracts(asOf)` (`contracts.ts`) lists customer service agreements with an **annualised value** (`annualise` by cadence) for the ACV total and a **renewing-soon** flag (`endDate` within `noticeDays ?? 60`). A `Contract` is the commercial agreement — independent of `RecurringCharge` (which bills). The weekly cron `/api/cron/contract-renewals` emails a digest of contracts renewing within 30 days to `ADMIN_EMAIL`/`COMPANY.email`.
 
 ### 15. Management P&L (`/finance/pnl`)
-`loadPnl(from, to)` (`pnl.ts`) aggregates the frozen snapshots into a statement: **Revenue** (billed) − **officer pay** (`paidAmount`) − **subcontractors** (`partnerChargeToUsAmount`) = **gross profit**; − **overheads** (`SupplierCost.net` by bill date) = **net profit** — plus the **same-length prior period** for comparison and a revenue-by-service breakdown. Scheduled-date basis; printable.
+`loadPnl(from, to)` (`pnl.ts`) aggregates the frozen snapshots into a statement: **Revenue** (billed) − **officer pay** − **subcontractors** (`partnerChargeToUsAmount`) = **gross profit**. Officer pay is `paidAmount` on the work (`officerPayWork`) + **standing pay** (`standingPay`: rota shifts and retainers) + **pay adjustments** (`payAdjustments`), each shown as an indented line under it (section 4a). Then **overheads** (`SupplierCost.net` by bill date) are taken off to give **net profit** — plus the **same-length prior period** for comparison and a revenue-by-service breakdown. Scheduled-date basis; printable.
 
 ---
 
