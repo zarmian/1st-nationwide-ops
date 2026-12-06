@@ -34,7 +34,7 @@ export default async function FinanceExceptionsPage({
         title="Billing exceptions"
         backHref="/finance"
         backLabel="Finance"
-        subtitle="Completed work that isn't priced yet — set the missing rate, then Recompute on Finance to fold it into P&L and payroll."
+        subtitle="Completed work that isn't priced yet, Nexus and Keyholding work included. Set the missing rate: the last 35 days are billed overnight, or use Bill missing on Finance straight away."
       />
 
       <form className="card p-4 flex flex-wrap items-end gap-3">
@@ -127,6 +127,12 @@ export default async function FinanceExceptionsPage({
                       {r.needsBill && (
                         <span className="chip-amber text-[10px]">No bill</span>
                       )}
+                      {r.noSite && (
+                        <span className="chip-slate text-[10px]">No site</span>
+                      )}
+                      {r.possibleDuplicate && (
+                        <span className="chip-slate text-[10px]">Possible duplicate</span>
+                      )}
                       {r.needsPay && (
                         <span className="chip-red text-[10px]">No pay</span>
                       )}
@@ -147,12 +153,14 @@ export default async function FinanceExceptionsPage({
       )}
       <p className="text-xs text-slate-500">
         To fix: open the site and set the missing rate on its Finance tab (or
-        the customer default), then use{" "}
+        the customer default). Work from the last 35 days is billed overnight
+        once the rate is there; for older work, or straight away, use{" "}
         <Link href="/finance" className="text-brand-blue-dark hover:underline">
-          Recompute
+          Bill missing
         </Link>{" "}
-        on Finance for this date range. “No pay” usually means a missing officer
-        rate on{" "}
+        on Finance for this date range. “No site” is a partner’s job (Nexus,
+        Keyholding) that didn’t match one of our sites: open it, choose Edit and
+        pick its site. “No pay” usually means a missing officer rate on{" "}
         <Link
           href="/admin/officer-rates"
           className="text-brand-blue-dark hover:underline"

@@ -91,6 +91,14 @@ the **last 3 days → next 7 days** (recent completions + upcoming jobs). By han
   `PatrolVisit.partnerActivityRef`): Done → visit completed (even one we'd
   marked late/missed) with the arrive/leave times filled if blank; never
   un-completes, never cancels one in progress, never changes the officer.
+- **Billing:** a job the import created (and keeps in step) is billed once
+  it's done — at the site's rate, else the Keyholding customer's rate card —
+  and its officer paid when one is on it; a patrol visit it completes is
+  billed like one the office closed. Only ever what's still empty
+  (`fillImportedFinance`); a job it links to keeps its own billing. Work with
+  no rate shows on **Finance → Exceptions** and is billed by the nightly
+  catch-up once the rate is set. The robot's line says how many it billed
+  (`billed N`).
 - **Self-healing:** a patrol *job* an earlier import created that duplicates a
   visit is merged into it (reference moved to the visit, the copy deleted) —
   only when nobody has touched it (no officer, invoice or form). Touched ones

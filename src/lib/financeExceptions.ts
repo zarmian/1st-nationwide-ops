@@ -8,11 +8,16 @@
  * both mean money missing from P&L / payroll until a rate is set and the admin
  * re-runs "Bill missing".
  *
- * Read-only + heuristic: partner-billed rows (reportedViaPartnerApp / partner-
- * handled) are excluded so the list stays actionable. Windowed on the
- * scheduled/accounting date, same as every other finance view.
+ * Work reported in a partner's app (Nexus, Keyholding) is included: they pay
+ * us for it, so a missing bill there is missing money too — usually a Nexus
+ * site with no rate for the service, or a job whose site was never matched
+ * (noSite). Shift jobs and jobs tied to a visit bill elsewhere and aren't
+ * listed for a bill. The nightly catch-up (billingCatchUp.ts) bills them once
+ * there's a rate. Read-only; windowed on the scheduled/accounting date, same
+ * as every other finance view.
  */
 import { prisma } from "@/lib/db";
+import { BILLED_ELSEWHERE_JOB_TYPES } from "@/lib/billing";
 import {
   jobScheduledRange,
   visitScheduledRange,
@@ -32,6 +37,10 @@ export type ExceptionRow = {
   date: Date | null;
   needsBill: boolean;
   needsPay: boolean;
+  /** A job no site was matched to — it can't be billed until it has one. */
+  noSite: boolean;
+  /** A job flagged as a possible duplicate — not billed until the office decides. */
+  possibleDuplicate: boolean;
 };
 
 export type BillingExceptions = {
@@ -58,7 +67,11 @@ export async function loadBillingExceptions(
           jobScheduledRange(from, to),
           {
             OR: [
-              { billedAmount: null, reportedViaPartnerApp: false, siteId: { not: null } },
+              {
+                billedAmount: null,
+                patrolVisitId: null,
+                type: { notIn: [...BILLED_ELSEWHERE_JOB_TYPES] },
+              },
               { paidAmount: null, assignedToUserId: { not: null }, handledByPartnerId: null },
             ],
           },
@@ -73,9 +86,12 @@ export async function loadBillingExceptions(
         paidAmount: true,
         assignedToUserId: true,
         handledByPartnerId: true,
-        reportedViaPartnerApp: true,
+        patrolVisitId: true,
+        possibleDuplicate: true,
         scheduledFor: true,
         completedAt: true,
+        customer: { select: { name: true } },
+        partner: { select: { name: true } },
         site: {
           select: {
             name: true,
@@ -94,7 +110,7 @@ export async function loadBillingExceptions(
           visitScheduledRange(from, to),
           {
             OR: [
-              { billedAmount: null, reportedViaPartnerApp: false },
+              { billedAmount: null },
               { paidAmount: null, officerId: { not: null }, handledByPartnerId: null },
             ],
           },
@@ -107,7 +123,6 @@ export async function loadBillingExceptions(
         paidAmount: true,
         officerId: true,
         handledByPartnerId: true,
-        reportedViaPartnerApp: true,
         scheduledAt: true,
         scheduleDate: true,
         patrolSchedule: { select: { kind: true } },
@@ -156,9 +171,9 @@ export async function loadBillingExceptions(
 
   const rows: ExceptionRow[] = [];
 
+  const billedElsewhere = new Set<string>(BILLED_ELSEWHERE_JOB_TYPES);
   for (const j of jobs) {
-    const needsBill =
-      j.billedAmount == null && !j.reportedViaPartnerApp && j.siteId != null;
+    const needsBill = j.billedAmount == null && j.patrolVisitId == null && !billedElsewhere.has(j.type);
     const needsPay =
       j.paidAmount == null &&
       j.assignedToUserId != null &&
@@ -168,18 +183,21 @@ export async function loadBillingExceptions(
       kind: "Job",
       id: j.id,
       siteId: j.siteId,
-      siteName: j.site?.name ?? "—",
+      siteName: j.site?.name ?? "No site matched",
       typeLabel: j.typeLabel ?? humanize(j.type),
-      account: j.site?.customer?.name ?? j.site?.partner?.name ?? null,
+      account:
+        j.customer?.name ?? j.partner?.name ?? j.site?.customer?.name ?? j.site?.partner?.name ?? null,
       officer: j.assignedTo?.name ?? null,
       date: j.scheduledFor ?? j.completedAt,
       needsBill,
       needsPay,
+      noSite: j.siteId == null,
+      possibleDuplicate: j.possibleDuplicate,
     });
   }
 
   for (const v of visits) {
-    const needsBill = v.billedAmount == null && !v.reportedViaPartnerApp;
+    const needsBill = v.billedAmount == null;
     const needsPay =
       v.paidAmount == null && v.officerId != null && v.handledByPartnerId == null;
     if (!needsBill && !needsPay) continue;
@@ -194,6 +212,8 @@ export async function loadBillingExceptions(
       date: v.scheduleDate ?? v.scheduledAt,
       needsBill,
       needsPay,
+      noSite: false,
+      possibleDuplicate: false,
     });
   }
 
@@ -213,6 +233,8 @@ export async function loadBillingExceptions(
       date: s.scheduledStartsAt,
       needsBill,
       needsPay,
+      noSite: false,
+      possibleDuplicate: false,
     });
   }
 
