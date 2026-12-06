@@ -502,7 +502,12 @@ export type FinanceFilled = { billed: boolean; paid: boolean };
  * transaction that completes the job, so the job is never left done but
  * unbilled — saying what it filled in.
  */
-export async function fillJobFinance(jobId: string, db: Db = prisma): Promise<FinanceFilled> {
+export async function fillJobFinance(
+  jobId: string,
+  db: Db = prisma,
+  /** pay: false fills only the bill (the nightly catch-up never touches payroll). */
+  opts: { pay?: boolean } = {},
+): Promise<FinanceFilled> {
   const filled: FinanceFilled = { billed: false, paid: false };
   const job = await db.job.findUnique({
     where: { id: jobId },
@@ -542,6 +547,7 @@ export async function fillJobFinance(jobId: string, db: Db = prisma): Promise<Fi
   }
 
   if (
+    opts.pay !== false &&
     job.assignedToUserId &&
     !job.handledByPartnerId &&
     job.paidAmount == null
@@ -576,7 +582,12 @@ export async function snapshotVisitFinanceIfNeeded(visitId: string): Promise<voi
 
 /** snapshotVisitFinanceIfNeeded on a given database client (e.g. inside the
  *  transaction that completes the visit), saying what it filled in. */
-export async function fillVisitFinance(visitId: string, db: Db = prisma): Promise<FinanceFilled> {
+export async function fillVisitFinance(
+  visitId: string,
+  db: Db = prisma,
+  /** pay: false fills only the bill (the nightly catch-up never touches payroll). */
+  opts: { pay?: boolean } = {},
+): Promise<FinanceFilled> {
   const filled: FinanceFilled = { billed: false, paid: false };
   const v = await db.patrolVisit.findUnique({
     where: { id: visitId },
@@ -607,7 +618,7 @@ export async function fillVisitFinance(visitId: string, db: Db = prisma): Promis
       filled.billed = true;
     }
   }
-  if (v.officerId && !v.handledByPartnerId && v.paidAmount == null) {
+  if (opts.pay !== false && v.officerId && !v.handledByPartnerId && v.paidAmount == null) {
     const pay = await payForOfficer(v.officerId, service, duration, db);
     if (pay.ok) {
       await applyPayToVisit(v.id, pay, at, db);
@@ -615,6 +626,49 @@ export async function fillVisitFinance(visitId: string, db: Db = prisma): Promis
     }
   }
   return filled;
+}
+
+/**
+ * Job types that stand for other work which bills itself — a static guarding
+ * or dog handling shift (the Shift is billed). Like a job tied to a patrol
+ * visit (Job.patrolVisitId, billed on the visit), they never get a bill of
+ * their own from the automatic paths: it would count the work twice.
+ */
+export const BILLED_ELSEWHERE_JOB_TYPES = ["STATIC_GUARDING_SHIFT", "DOG_HANDLER_SHIFT"] as const;
+
+/**
+ * Bill — and pay, where one of our officers is on it — work a partner robot
+ * (the Nexus and Keyholding imports) has just recorded, the way finishing it
+ * in the app would: only what's still empty (fillJobFinance /
+ * fillVisitFinance), so a re-run never bills twice and nothing a person set is
+ * changed. Work that isn't done yet, or has no site, is left; so is a job
+ * flagged as a possible duplicate (its twin may already be billed — the office
+ * decides). Nexus pays us at its site rates (SiteRate, from the daily Nexus
+ * site sync); Keyholding at the site's or its customer card's.
+ *
+ * Never throws: a failure is logged by code only, and the nightly catch-up
+ * (billingCatchUp.ts) tries again.
+ */
+export async function fillImportedFinance(
+  kind: "job" | "visit",
+  id: string,
+  db: Db = prisma,
+): Promise<FinanceFilled> {
+  const none: FinanceFilled = { billed: false, paid: false };
+  try {
+    if (kind === "visit") return await fillVisitFinance(id, db);
+    const job = await db.job.findUnique({
+      where: { id },
+      select: { status: true, possibleDuplicate: true, type: true, patrolVisitId: true },
+    });
+    if (!job || job.status === "CANCELLED" || job.possibleDuplicate) return none;
+    if (job.patrolVisitId || (BILLED_ELSEWHERE_JOB_TYPES as readonly string[]).includes(job.type)) return none;
+    return await fillJobFinance(id, db);
+  } catch (e) {
+    const code = (e as { code?: unknown })?.code;
+    console.error("Partner import billing failed:", typeof code === "string" ? code : e instanceof Error ? e.name : "error");
+    return none;
+  }
 }
 
 /** Mirrors applyPayToJob — writes the officer-pay snapshot onto a Shift. */

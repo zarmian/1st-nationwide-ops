@@ -32,8 +32,14 @@
  *   - Officers are never taken from Keyholding's Executor column.
  *   - Status follows Keyholding's Execution Status (Done → completed,
  *     Cancelled → cancelled, At Location → in progress, else open).
+ *   - Billing: a job we created (and keep in step) is billed once it's done —
+ *     at the site's rate, else the Keyholding customer's card — and its
+ *     officer paid when one is on it; a patrol visit this completes is billed
+ *     like one the office closed. Only ever what's still empty
+ *     (fillImportedFinance). A job we link to keeps its own billing.
  */
 import type { PrismaClient } from "@prisma/client";
+import { fillImportedFinance } from "@/lib/billing";
 import { normalisePostcode } from "@/lib/nexusImport";
 import { normaliseNameKey } from "@/lib/siteDuplicates";
 import { ukWallClockToUtc } from "@/lib/dates";
@@ -141,6 +147,8 @@ export type KhResult = {
   keptForReview: number;
   updated: number;
   unmatched: number;
+  /** Jobs and visits this run put a bill on. */
+  billed: number;
   skipped: KhSkip[];
 };
 
@@ -760,6 +768,11 @@ export async function runKeyholdingJobs(
   let merged = 0;
   let keptForReview = 0;
   let updated = 0;
+  let billed = 0;
+  /** Bill (and pay) work this run wrote; fills only what's empty, never throws. */
+  const bill = async (kind: "job" | "visit", id: string) => {
+    if ((await fillImportedFinance(kind, id, prisma)).billed) billed++;
+  };
 
   for (let i = 0; i < ok.length; i++) {
     const r = ok[i];
@@ -772,6 +785,7 @@ export async function runKeyholdingJobs(
           where: { id: a.visit.id },
           data: visitLinkedUpdate(a.visit, r),
         });
+        await bill("visit", a.visit.id);
         updated++;
         break;
       }
@@ -790,6 +804,7 @@ export async function runKeyholdingJobs(
           }),
           prisma.job.delete({ where: { id: a.job.id } }),
         ]);
+        await bill("visit", a.visit.id);
         merged++;
         break;
       }
@@ -831,6 +846,7 @@ export async function runKeyholdingJobs(
             : // A job we linked to — only move it forward / fill gaps.
               linkedUpdate(existing, r),
         });
+        if (createdByUs) await bill("job", existing.id);
         updated++;
         break;
       }
@@ -859,6 +875,7 @@ export async function runKeyholdingJobs(
             notes: linkNote(a.visit.notes, r.reference, r.typeLabel, r.status),
           },
         });
+        await bill("visit", a.visit.id);
         linkedVisits++;
         break;
       }
@@ -867,7 +884,7 @@ export async function runKeyholdingJobs(
         // Genuinely new — create it for the Keyholding customer, unallocated
         // for the office. Source mirrors Keyholding's: a scheduled job vs an
         // on-demand booking from the customer.
-        await prisma.job.create({
+        const job = await prisma.job.create({
           data: {
             type: r.jobType as any,
             typeLabel: r.typeLabel,
@@ -884,7 +901,9 @@ export async function runKeyholdingJobs(
             cancelledAt: r.status === "CANCELLED" ? new Date() : undefined,
             notes: r.notes,
           },
+          select: { id: true },
         });
+        await bill("job", job.id);
         created++;
         break;
       }
@@ -900,6 +919,7 @@ export async function runKeyholdingJobs(
     keptForReview,
     updated,
     unmatched: siteIds.filter((s) => !s).length,
+    billed,
     skipped,
   };
 }

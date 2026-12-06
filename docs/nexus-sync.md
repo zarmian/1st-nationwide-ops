@@ -209,6 +209,15 @@ matched by **SIN** first (`Site.partnerSin`), then postcode + name.
   you can check before billing/paying twice. Nothing is blocked or merged.
 - **Note:** the report doesn't name which of *our* officers attended, so stubs
   import unassigned; assign the officer if you need it for pay.
+- **Billing:** Nexus pays us for the work at its **site rates** (the `SiteRate`
+  rows the daily Nexus site sync writes from the export). Each stub is billed
+  as it's written, at its scheduled date, and its officer paid when one is on
+  it — only what's still empty (`fillImportedFinance`), so a re-run never bills
+  twice. A ⚠ possible duplicate isn't billed (its twin may be). A stub at a
+  site with no rate for the service, or with no site matched, stays unbilled
+  and shows on **Finance → Exceptions**; the nightly catch-up bills it once
+  the rate or the site is there (`lib/billingCatchUp.ts`). The robot's line
+  says how many it billed (`billed N`).
 - **Patrols already on our schedule** get no stub — the activity completes the
   patrol visit instead (see below).
 

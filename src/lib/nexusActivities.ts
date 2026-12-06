@@ -22,12 +22,18 @@
  * A patrol or VPI at a site that's on our own patrol schedule doesn't get a
  * stub: it links to the matching patrol visit, which it completes — and a stub
  * an earlier import made for it is merged into the visit (lib/nexusVisits.ts).
+ *
+ * Billing: Nexus pays us for the work at its site rates (SiteRate, from the
+ * daily Nexus site sync). Each stub this writes is billed there and then —
+ * and its officer paid, when one is on it — filling only what's still empty
+ * (fillImportedFinance). A stub flagged as a possible duplicate, or kept for
+ * review next to a visit, isn't billed: its twin may already be.
  */
 import type { PrismaClient } from "@prisma/client";
 import { NEXUS_PARTNER_NAME, normalisePostcode } from "@/lib/nexusImport";
 import { normaliseNameKey } from "@/lib/siteDuplicates";
 import { ukWallClockToUtc } from "@/lib/dates";
-import { snapshotVisitFinanceIfNeeded } from "@/lib/billing";
+import { fillImportedFinance } from "@/lib/billing";
 import {
   NEXUS_STUB_SELECT,
   assignVisits,
@@ -85,6 +91,8 @@ export type ActivitiesResult = {
   keptForReview: number;
   unmatched: number;
   possibleDuplicates: number;
+  /** Jobs and visits this run put a bill on (Nexus's site rates). */
+  billed: number;
   skipped: ActivitySkip[];
 };
 
@@ -427,9 +435,9 @@ async function updateStub(
   siteId: string | null,
   nexusPartnerId: string,
   extra: { possibleDuplicate?: boolean } = {},
-): Promise<void> {
+): Promise<string | null> {
   // A human cancel wins — don't resurrect it.
-  if (existing.status === "CANCELLED" && existing.cancelledByUserId !== null) return;
+  if (existing.status === "CANCELLED" && existing.cancelledByUserId !== null) return null;
   await prisma.job.update({
     where: { id: existing.id },
     data: {
@@ -449,6 +457,7 @@ async function updateStub(
       ...extra,
     },
   });
+  return existing.id;
 }
 
 async function createStub(
@@ -456,11 +465,11 @@ async function createStub(
   row: Prepared,
   siteId: string | null,
   nexusPartnerId: string,
-): Promise<boolean> {
+): Promise<{ id: string; flagged: boolean }> {
   const flagged = siteId
     ? await looksLikeManualDuplicate(prisma, siteId, row.jobType, row.scheduledFor)
     : false;
-  await prisma.job.create({
+  const job = await prisma.job.create({
     data: {
       type: row.jobType as any,
       typeLabel: row.typeLabel,
@@ -477,8 +486,9 @@ async function createStub(
       possibleDuplicate: flagged,
       notes: row.notes,
     },
+    select: { id: true },
   });
-  return flagged;
+  return { id: job.id, flagged };
 }
 
 export async function runNexusActivities(
@@ -487,6 +497,8 @@ export async function runNexusActivities(
   opts: {
     /** Billing + pay snapshot for a visit this completes (tests stub it). */
     snapshotVisit?: (visitId: string) => Promise<void>;
+    /** Billing + pay for a job stub this writes (tests stub it). */
+    fillJob?: (jobId: string) => Promise<{ billed: boolean }>;
   } = {},
 ): Promise<ActivitiesResult> {
   const nexus = await prisma.partner.findUnique({
@@ -498,9 +510,25 @@ export async function runNexusActivities(
       `Partner "${NEXUS_PARTNER_NAME}" not found. Run \`npm run db:seed\` first.`,
     );
   }
-  const snapshot = opts.snapshotVisit ?? snapshotVisitFinanceIfNeeded;
-  const finance = (visitId: string) =>
-    snapshot(visitId).catch((e) => console.error("Nexus visit finance failed:", errCode(e)));
+  let billed = 0;
+  /** Bill (and pay) a visit this run completed; never throws. */
+  const finance = async (visitId: string) => {
+    if (opts.snapshotVisit) {
+      await opts.snapshotVisit(visitId).catch((e) => console.error("Nexus visit finance failed:", errCode(e)));
+      return;
+    }
+    if ((await fillImportedFinance("visit", visitId, prisma)).billed) billed++;
+  };
+  const fillJob = opts.fillJob ?? ((jobId: string) => fillImportedFinance("job", jobId, prisma));
+  /** Bill a stub this run wrote (fills only what's empty; never throws). */
+  const bill = async (jobId: string | null) => {
+    if (!jobId) return;
+    const r = await fillJob(jobId).catch((e) => {
+      console.error("Nexus job finance failed:", errCode(e));
+      return { billed: false };
+    });
+    if (r.billed) billed++;
+  };
 
   const { rows, skipped } = splitActivities(activities);
   const { siteIds, actions } = await planActivities(prisma, rows, nexus.id);
@@ -549,10 +577,12 @@ export async function runNexusActivities(
           // stub, as before linking existed, so nothing is dropped.
           console.error("Nexus visit link failed:", errCode(e));
           if (a.kind === "merge") {
-            await updateStub(prisma, a.job, row, siteId, nexus.id);
+            await bill(await updateStub(prisma, a.job, row, siteId, nexus.id));
             updated++;
           } else {
-            if (await createStub(prisma, row, siteId, nexus.id)) possibleDuplicates++;
+            const stub = await createStub(prisma, row, siteId, nexus.id);
+            if (stub.flagged) possibleDuplicates++;
+            else await bill(stub.id);
             created++;
           }
         }
@@ -568,13 +598,15 @@ export async function runNexusActivities(
       }
 
       case "updateJob": {
-        await updateStub(prisma, a.job, row, siteId, nexus.id);
+        await bill(await updateStub(prisma, a.job, row, siteId, nexus.id));
         updated++;
         break;
       }
 
       case "create": {
-        if (await createStub(prisma, row, siteId, nexus.id)) possibleDuplicates++;
+        const stub = await createStub(prisma, row, siteId, nexus.id);
+        if (stub.flagged) possibleDuplicates++;
+        else await bill(stub.id);
         created++;
         break;
       }
@@ -589,6 +621,7 @@ export async function runNexusActivities(
     keptForReview,
     unmatched: siteIds.filter((s) => !s).length,
     possibleDuplicates,
+    billed,
     skipped,
   };
 }
