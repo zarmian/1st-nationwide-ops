@@ -9,9 +9,10 @@
  * re-runs "Bill missing".
  *
  * Work reported in a partner's app (Nexus, Keyholding) is included: they pay
- * us for it, so a missing bill there is missing money too — usually a Nexus
- * site with no rate for the service, or a job whose site was never matched
- * (noSite). Shift jobs and jobs tied to a visit bill elsewhere and aren't
+ * us for it, so a missing bill there is missing money too. A Nexus job with
+ * no site rate bills at Nexus's standard rate (partnerStandardRates), so it
+ * shows here only when that's missing too; a job whose site was never
+ * matched is marked noSite. Shift jobs and jobs tied to a visit bill elsewhere and aren't
  * listed for a bill. The nightly catch-up (billingCatchUp.ts) bills them once
  * there's a rate. Read-only; windowed on the scheduled/accounting date, same
  * as every other finance view.

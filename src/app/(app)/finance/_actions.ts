@@ -12,6 +12,7 @@ import {
   jobTypeToRateService,
   mergeRates,
 } from "@/lib/billing";
+import { partnerStandardRates } from "@/lib/partnerStandardRates";
 
 export type RecalcResult = {
   ok: boolean;
@@ -311,13 +312,26 @@ export async function recalculateBilling(
     customerRatesByCustomer.set(r.customerId, list);
   }
 
+  // A partner's standard rates (the rate most of its sites have) for what
+  // neither the site nor its customer prices — as billForSite.
+  const sitePartnerIds = Array.from(
+    new Set(siteOwners.map((s) => s.partnerId).filter((id): id is string => Boolean(id))),
+  );
+  const standardByPartner = new Map(
+    await Promise.all(
+      sitePartnerIds.map(async (pid) => [pid, await partnerStandardRates(pid)] as const),
+    ),
+  );
+
   /** Effective rates for a site: its own overrides merged over the customer
-   *  default card (site wins per service). */
+   *  default card (site wins per service), then the partner's standard rates
+   *  for anything still unpriced. */
   const effectiveRatesForSite = (siteId: string) => {
     const own = siteRatesByKey.get(siteId) ?? [];
-    const custId = siteOwnerById.get(siteId)?.customerId;
-    const cust = custId ? customerRatesByCustomer.get(custId) ?? [] : [];
-    return mergeRates(own, cust);
+    const owner = siteOwnerById.get(siteId);
+    const cust = owner?.customerId ? customerRatesByCustomer.get(owner.customerId) ?? [] : [];
+    const standard = owner?.partnerId ? standardByPartner.get(owner.partnerId) ?? [] : [];
+    return mergeRates(mergeRates(own, cust), standard);
   };
 
   // ── Build per-row update payloads (sync) ───────────────────────────

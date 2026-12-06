@@ -20,6 +20,7 @@
 import { Prisma } from "@prisma/client";
 import type { RateService, RateUnit, SiteRate } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { partnerStandardRates } from "@/lib/partnerStandardRates";
 
 /** The database to read and write: the app's client, or a transaction's —
  *  so a snapshot can be part of the change that completes the activity. */
@@ -191,8 +192,10 @@ export function roundUpToHalfHour(minutes: number | null): number | null {
 /**
  * Resolve the customer-facing rate for a site + service and apply
  * calculateBilling. The site's own rates take precedence; anything the site
- * doesn't price falls back to the customer's default rate card. Convenience
- * for the call sites in /api/submissions and the job-creation actions.
+ * doesn't price falls back to the customer's default rate card, then — at a
+ * partner's site (Nexus) — the partner's standard rate (the rate most of its
+ * sites have; lib/partnerStandardRates.ts). Convenience for the call sites in
+ * /api/submissions and the job-creation actions.
  */
 export async function billForSite(
   siteId: string,
@@ -212,7 +215,7 @@ export async function billForSite(
 
   const site = await db.site.findUnique({
     where: { id: siteId },
-    select: { customerId: true, rates: { select: rateSelect } },
+    select: { customerId: true, partnerId: true, rates: { select: rateSelect } },
   });
   if (!site) return { ok: false, reason: "no_rate", service };
 
@@ -223,11 +226,24 @@ export async function billForSite(
       })
     : [];
 
-  return calculateBilling(
-    mergeRates(site.rates, customerRates),
-    service,
-    durationMinutes,
-  );
+  const own = mergeRates(site.rates, customerRates);
+  // Only what neither the site nor its customer prices falls to the partner's
+  // standard rate.
+  const standard =
+    site.partnerId && !own.some((r) => r.service === service)
+      ? await partnerStandardRates(site.partnerId, db)
+      : [];
+  return calculateBilling(mergeRates(own, standard), service, durationMinutes);
+}
+
+/** Bill a partner's job that has no site, at the partner's standard rate. */
+export async function billForPartner(
+  partnerId: string,
+  service: RateService,
+  durationMinutes: number | null = null,
+  db: Db = prisma,
+): Promise<BillingResult> {
+  return calculateBilling(await partnerStandardRates(partnerId, db), service, durationMinutes);
 }
 
 /**
@@ -517,6 +533,7 @@ export async function fillJobFinance(
       type: true,
       assignedToUserId: true,
       handledByPartnerId: true,
+      partnerId: true,
       scheduledFor: true,
       startedAt: true,
       completedAt: true,
@@ -524,14 +541,18 @@ export async function fillJobFinance(
       paidAmount: true,
     },
   });
-  if (!job || !job.siteId || !job.completedAt) return filled;
+  // A partner's job with no site matched (Nexus) still bills, at the
+  // partner's standard rate.
+  if (!job || !job.completedAt || (!job.siteId && !job.partnerId)) return filled;
   const rateService = jobTypeToRateService(job.type);
   if (!rateService) return filled;
   const duration = durationMinutes(job.startedAt, job.completedAt);
   const at = jobAccountingDate(job) ?? new Date();
 
   if (job.billedAmount == null) {
-    const bill = await billForSite(job.siteId, rateService, duration, db);
+    const bill = job.siteId
+      ? await billForSite(job.siteId, rateService, duration, db)
+      : await billForPartner(job.partnerId!, rateService, duration, db);
     if (bill.ok) {
       await db.job.update({
         where: { id: jobId },

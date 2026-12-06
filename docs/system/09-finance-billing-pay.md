@@ -125,10 +125,19 @@ Activities link to their invoice via `Job/PatrolVisit/Shift.invoiceId`; recurrin
 ### 1. Rate resolution (`billForSite`)
 ```
 site.rates (SiteRate[])  ┐
-                         ├─ mergeRates → site wins per service ─→ calculateBilling(service, duration)
-customer.rates (CustomerRate[]) ┘
+                         ├─ mergeRates → site wins per service ─┐
+customer.rates (CustomerRate[]) ┘                               ├─ mergeRates → calculateBilling(service, duration)
+partner standard rates (partnerStandardRates) ─────────────────┘   (only for what the two above don't price)
 ```
 `billForSite(siteId, service, durationMinutes?)` loads the site's own rates and its customer's default card, merges them (`mergeRates` — customer defaults first, site rates overwrite per service), then runs `calculateBilling`. A site with no customer falls back to site rates only.
+
+**Partner standard rates** (`lib/partnerStandardRates.ts`, the owner's choice, Dec 2026). At a partner's site (`Site.partnerId` — Nexus), a service that neither the site nor its customer prices is billed at the partner's **standard rate**.
+- **What it is:** for each service, the rate most of that partner's *live* sites have, taken from their `SiteRate` rows, which the nightly Nexus site sync writes from Nexus's export. So it follows Nexus's rate card by itself.
+- **When there's none:** a tie goes to the lower amount; a service fewer than 5 sites price has no standard rate.
+- **Jobs with no site:** a partner job with no site matched (`Job.partnerId`, no `siteId`) is billed at the standard rate too (`billForPartner`, from `fillJobFinance`).
+- **Bill missing / Recompute** (`recalculateBilling`) and the nightly catch-up use the same order.
+- **On screen:** the site's Finance tab shows such a rate as *Nexus Security standard*.
+- **Cache:** the standard rates are cached for 10 minutes per partner.
 
 `calculateBilling(rates, service, duration)` picks the first rate for `service` and returns a discriminated result:
 - `PER_HOUR` → `amount = rate.amount × (duration/60)`; returns `{ ok:false, reason:"duration_required" }` if duration is missing/≤0.
