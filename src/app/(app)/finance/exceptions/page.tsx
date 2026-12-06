@@ -158,9 +158,11 @@ export default async function FinanceExceptionsPage({
         <Link href="/finance" className="text-brand-blue-dark hover:underline">
           Bill missing
         </Link>{" "}
-        on Finance for this date range. “No site” is a partner’s job (Nexus,
-        Keyholding) that didn’t match one of our sites: open it, choose Edit and
-        pick its site. “No pay” usually means a missing officer rate on{" "}
+        on Finance for this date range. A Nexus job at a site with no rate of
+        its own is billed at Nexus’s standard rate (the rate most Nexus sites
+        have), so it only shows here when even that is missing. “No site” is a
+        partner’s job that didn’t match one of our sites: open it, choose Edit
+        and pick its site. “No pay” usually means a missing officer rate on{" "}
         <Link
           href="/admin/officer-rates"
           className="text-brand-blue-dark hover:underline"

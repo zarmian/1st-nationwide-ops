@@ -12,6 +12,7 @@ import {
 } from "./_components/SiteRatesEditor";
 import { upsertSiteRate, deleteSiteRate } from "./_actions";
 import { RATE_SERVICES } from "@/lib/rateMeta";
+import { partnerStandardRates } from "@/lib/partnerStandardRates";
 
 export const dynamic = "force-dynamic";
 
@@ -531,20 +532,25 @@ function fmtDate(d: Date | null): string {
   return d.toLocaleDateString("en-GB", { timeZone: "Europe/London" });
 }
 
-function FinanceTab({ site }: { site: SiteWithRelations }) {
+async function FinanceTab({ site }: { site: SiteWithRelations }) {
   const customerRates = site.customer?.rates ?? [];
+  // At a partner's site (Nexus): its standard rate (the rate most of its
+  // sites have) for what the site and its customer don't price.
+  const standard = site.partnerId ? await partnerStandardRates(site.partnerId) : [];
   // Effective rate per service = the site's own rate, else the customer's
-  // default, else unset. Powers both the headline cards and the editor table.
+  // default, else the partner's standard rate, else unset. Powers both the
+  // headline cards and the editor table.
   const effective: EffectiveRateRow[] = RATE_SERVICES.map((svc) => {
     const s = site.rates.find((r) => r.service === svc);
     const c = customerRates.find((r) => r.service === svc);
-    const e = s ?? c ?? null;
+    const p = standard.find((r) => r.service === svc);
+    const e = s ?? c ?? p ?? null;
     return {
       service: svc,
       amount: e ? Number(e.amount) : null,
       currency: e?.currency ?? "GBP",
       unit: e?.unit ?? null,
-      source: s ? "site" : c ? "customer" : "none",
+      source: s ? "site" : c ? "customer" : p ? "partner" : "none",
       overrideId: s?.id,
     };
   });
@@ -603,6 +609,7 @@ function FinanceTab({ site }: { site: SiteWithRelations }) {
         upsert={upsertSiteRate.bind(null, site.id)}
         remove={deleteSiteRate}
         customerName={site.customer?.name ?? null}
+        partnerName={site.partner?.name ?? null}
         customerRatesHref={
           site.customer ? `/admin/customers/${site.customer.id}/rates` : null
         }

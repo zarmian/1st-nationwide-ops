@@ -10,7 +10,7 @@ export type EffectiveRateRow = {
   amount: number | null;
   currency: string;
   unit: string | null;
-  source: "site" | "customer" | "none";
+  source: "site" | "customer" | "partner" | "none";
   overrideId?: string;
 };
 
@@ -19,20 +19,24 @@ const TH =
 
 /**
  * Per-site rate editor. Shows the *effective* rate for every service (site
- * override, else the customer's default, else unset), lets an admin add /
- * override a site rate, and remove an override to fall back to the default.
+ * override, else the customer's default, else — at a partner's site — the
+ * partner's standard rate, else unset), lets an admin add / override a site
+ * rate, and remove an override to fall back to the default.
  */
 export function SiteRatesEditor({
   effective,
   upsert,
   remove,
   customerName,
+  partnerName = null,
   customerRatesHref,
 }: {
   effective: EffectiveRateRow[];
   upsert: (s: RateFormState, fd: FormData) => Promise<RateFormState>;
   remove: (id: string) => Promise<{ ok: boolean }>;
   customerName: string | null;
+  /** The site's partner (Nexus), whose standard rates fill the gaps. */
+  partnerName?: string | null;
   customerRatesHref: string | null;
 }) {
   return (
@@ -44,7 +48,11 @@ export function SiteRatesEditor({
             <p className="text-xs text-slate-500">
               What we bill per service at this site. Site overrides win;
               everything else inherits{" "}
-              {customerName ? `${customerName}'s` : "the customer's"} defaults.
+              {customerName ? `${customerName}'s` : "the customer's"} defaults
+              {partnerName
+                ? `, then ${partnerName}'s standard rate (the rate most of its sites have)`
+                : ""}
+              .
             </p>
           </div>
           {customerRatesHref && (
@@ -89,6 +97,10 @@ export function SiteRatesEditor({
                     ) : r.source === "customer" ? (
                       <span className="chip-slate text-[10px]">
                         Customer default
+                      </span>
+                    ) : r.source === "partner" ? (
+                      <span className="chip-info text-[10px]">
+                        {partnerName ?? "Partner"} standard
                       </span>
                     ) : (
                       <span className="text-slate-400 text-xs">Not set</span>

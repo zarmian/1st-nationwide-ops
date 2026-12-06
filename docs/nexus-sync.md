@@ -214,10 +214,13 @@ matched by **SIN** first (`Site.partnerSin`), then postcode + name.
   as it's written, at its scheduled date, and its officer paid when one is on
   it — only what's still empty (`fillImportedFinance`), so a re-run never bills
   twice. A ⚠ possible duplicate isn't billed (its twin may be). A stub at a
-  site with no rate for the service, or with no site matched, stays unbilled
-  and shows on **Finance → Exceptions**; the nightly catch-up bills it once
-  the rate or the site is there (`lib/billingCatchUp.ts`). The robot's line
-  says how many it billed (`billed N`).
+  site with no rate for the service — a one-off "ad hoc" site — or with no
+  site matched is billed at **Nexus's standard rate**: the rate most Nexus
+  sites have for that service (`lib/partnerStandardRates.ts`). Only a service
+  with no standard rate stays unbilled; it shows on **Finance → Exceptions**,
+  and the nightly catch-up bills it once there's a rate
+  (`lib/billingCatchUp.ts`). The robot's line says how many it billed
+  (`billed N`).
 - **Patrols already on our schedule** get no stub — the activity completes the
   patrol visit instead (see below).
 

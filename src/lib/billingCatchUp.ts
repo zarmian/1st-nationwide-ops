@@ -4,7 +4,8 @@
  *   - a Nexus or Keyholding job whose site had no rate for the service when
  *     its robot recorded it, and gets one later (the daily Nexus site sync,
  *     or a rate typed in on the site's page);
- *   - a partner job whose site was only matched later;
+ *   - a partner job whose site was only matched later, or that has no site
+ *     (Nexus jobs bill at Nexus's standard rate then — partnerStandardRates);
  *   - work finished anywhere that didn't bill it.
  *
  * Only the bill: officer pay is never touched here, so last week's payroll
@@ -44,7 +45,8 @@ export async function billUnbilledDoneWork(now: Date = new Date()): Promise<Catc
         status: { not: "CANCELLED" },
         possibleDuplicate: false,
         patrolVisitId: null,
-        siteId: { not: null },
+        // A partner's job with no site still bills, at its standard rate.
+        OR: [{ siteId: { not: null } }, { partnerId: { not: null } }],
         type: { notIn: [...BILLED_ELSEWHERE_JOB_TYPES] },
         completedAt: { gte: since, lte: now },
       },
