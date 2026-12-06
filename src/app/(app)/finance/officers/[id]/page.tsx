@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FinanceAccountFilters } from "../../_components/FinanceAccountFilters";
 import { toIsoDate } from "@/lib/dates";
+import { loadStandingPay } from "@/lib/standingPay";
 
 export const dynamic = "force-dynamic";
 
@@ -308,6 +309,18 @@ export default async function OfficerFinancePage({
   rows.sort((a, b) => (b.when?.getTime() ?? 0) - (a.when?.getTime() ?? 0));
 
   const totalPaid = rows.reduce((acc, r) => acc + r.paid, 0);
+  // Standing pay — South Mobile rota shifts, retainer, pay adjustments (as
+  // payroll). Not tied to an account, so the filters above don't narrow it.
+  const standing = (await loadStandingPay(fromDate, toDate, { officerId: officer.id })).byOfficer.get(officer.id);
+  const standingParts = standing
+    ? [
+        standing.southShifts
+          ? `${standing.southShifts} rota ${standing.southShifts === 1 ? "shift" : "shifts"} ${fmtMoney(standing.southShiftPay)}${standing.unpricedShifts ? ` (${standing.unpricedShifts} with no rate yet)` : ""}`
+          : null,
+        standing.retainer ? `retainer ${fmtMoney(standing.retainer)}` : null,
+        standing.adjustments ? `adjustments ${fmtMoney(standing.adjustments)}` : null,
+      ].filter(Boolean)
+    : [];
 
   return (
     <div className="section">
@@ -396,16 +409,23 @@ export default async function OfficerFinancePage({
         />
       </FilterPanel>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="kpi">
           <div className="kpi-label">Activities</div>
           <div className="kpi-value">{rows.length.toLocaleString("en-GB")}</div>
           <div className="kpi-hint">approved &amp; completed in range</div>
         </div>
         <div className="card-accent p-5 flex flex-col gap-1.5">
-          <div className="kpi-label">Pay in range</div>
+          <div className="kpi-label">Pay for work</div>
           <div className="kpi-value">{fmtMoney(totalPaid)}</div>
-          <div className="kpi-hint">sum of paid snapshots</div>
+          <div className="kpi-hint">the jobs, patrols and shifts below</div>
+        </div>
+        <div className="kpi col-span-2 sm:col-span-1">
+          <div className="kpi-label">Standing pay</div>
+          <div className="kpi-value">{fmtMoney(standing?.total ?? 0)}</div>
+          <div className="kpi-hint">
+            {standingParts.length ? standingParts.join(" · ") : "no rota shifts, retainer or adjustments in range"}
+          </div>
         </div>
       </div>
 

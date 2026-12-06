@@ -2,7 +2,10 @@
  * Management P&L for a period — a formal profit statement:
  *
  *   Revenue                     (billed activity, by scheduled date)
- *     less Officer pay          (paidAmount on our own attended work)
+ *     less Officer pay          (paidAmount on our own attended work, plus
+ *                                standing pay — South Mobile rota shifts and
+ *                                retainers — and pay adjustments, as payroll:
+ *                                lib/standingPay.ts)
  *     less Subcontractors       (partnerChargeToUsAmount — partner work for us)
  *   = Gross profit
  *     less Overheads            (supplier costs, net, by bill date)
@@ -24,6 +27,7 @@ import {
   jobHiddenAnd,
   siteRefHiddenAnd,
 } from "@/lib/hiddenAccounts";
+import { loadStandingPay } from "@/lib/standingPay";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -43,7 +47,14 @@ const RATE_LABEL: Record<string, string> = {
 
 export type PnlFigures = {
   revenue: number;
+  /** All officer pay: officerPayWork + standingPay + payAdjustments. */
   officerPay: number;
+  /** Pay for the jobs, patrols and shifts done. */
+  officerPayWork: number;
+  /** South Mobile rota shift pay + retainers (by day), as payroll. */
+  standingPay: number;
+  /** Manual pay adjustments dated in the period. */
+  payAdjustments: number;
   subcontractors: number;
   grossProfit: number;
   overheads: number;
@@ -65,7 +76,7 @@ async function figuresFor(
   to: Date,
   hidden?: HiddenScope,
 ): Promise<PnlFigures> {
-  const [v, j, s, costs] = await Promise.all([
+  const [v, j, s, costs, standing] = await Promise.all([
     prisma.patrolVisit.aggregate({
       where: {
         status: "COMPLETED",
@@ -107,6 +118,8 @@ async function figuresFor(
       where: { date: { gte: from, lte: to } },
       _sum: { net: true },
     }),
+    // Not tied to any account, so the hidden-accounts declutter doesn't apply.
+    loadStandingPay(from, to),
   ]);
 
   const revenue = round2(
@@ -114,11 +127,14 @@ async function figuresFor(
       Number(j._sum.billedAmount ?? 0) +
       Number(s._sum.billedAmount ?? 0),
   );
-  const officerPay = round2(
+  const officerPayWork = round2(
     Number(v._sum.paidAmount ?? 0) +
       Number(j._sum.paidAmount ?? 0) +
       Number(s._sum.paidAmount ?? 0),
   );
+  const standingPay = round2(standing.totals.southShiftPay + standing.totals.retainer);
+  const payAdjustments = standing.totals.adjustments;
+  const officerPay = round2(officerPayWork + standingPay + payAdjustments);
   const subcontractors = round2(
     Number(v._sum.partnerChargeToUsAmount ?? 0) +
       Number(j._sum.partnerChargeToUsAmount ?? 0) +
@@ -127,7 +143,17 @@ async function figuresFor(
   const overheads = round2(Number(costs._sum.net ?? 0));
   const grossProfit = round2(revenue - officerPay - subcontractors);
   const netProfit = round2(grossProfit - overheads);
-  return { revenue, officerPay, subcontractors, grossProfit, overheads, netProfit };
+  return {
+    revenue,
+    officerPay,
+    officerPayWork,
+    standingPay,
+    payAdjustments,
+    subcontractors,
+    grossProfit,
+    overheads,
+    netProfit,
+  };
 }
 
 async function revenueByService(
