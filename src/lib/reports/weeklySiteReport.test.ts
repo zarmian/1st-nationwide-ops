@@ -10,6 +10,10 @@ import {
   groupWeek,
   mondayOf,
   parseYmd,
+  periodFrom,
+  periodFromParams,
+  periodQuery,
+  shiftPeriod,
   storedSiteOf,
   ukDayOf,
   weekLabel,
@@ -101,6 +105,46 @@ describe("weekOf", () => {
     expect(weekLabel(weekOf(day("2026-11-23")))).toBe("Monday 23 – Sunday 29 November 2026");
     expect(weekLabel(weekOf(day("2026-12-01")))).toBe("Monday 30 November – Sunday 6 December 2026");
     expect(weekLabel(weekOf(day("2026-12-30")))).toBe("Monday 28 December 2026 – Sunday 3 January 2027");
+  });
+});
+
+describe("a start date and the next 8 days", () => {
+  it("covers 27 November to 5 December", () => {
+    const p = periodFrom(day("2026-11-27"));
+    expect(p.kind).toBe("custom");
+    expect(p.days.map(ymd)).toEqual([
+      "2026-11-27",
+      "2026-11-28",
+      "2026-11-29",
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+    ]);
+    expect(p.start.toISOString()).toBe("2026-11-27T00:00:00.000Z");
+    expect(p.end.toISOString()).toBe("2026-12-06T00:00:00.000Z");
+    expect(weekLabel(p)).toBe("Friday 27 November – Saturday 5 December 2026");
+  });
+
+  it("reads the period from the page's address", () => {
+    const now = at("2026-12-07T12:00:00Z");
+    const custom = periodFromParams({ period: "from", date: "2026-11-27" }, now);
+    expect([custom.kind, ymd(custom.first), custom.days.length]).toEqual(["custom", "2026-11-27", 9]);
+    expect(ymd(periodFromParams({ date: "2026-11-27" }, now).first)).toBe("2026-11-23"); // its week
+    expect(ymd(periodFromParams({ week: "2026-11-27" }, now).first)).toBe("2026-11-23"); // older links
+    expect(ymd(periodFromParams({}, now).first)).toBe("2026-12-07"); // this week
+    expect(ymd(periodFromParams({ period: "from", date: "not a date" }, now).first)).toBe("2026-12-07");
+  });
+
+  it("links and steps to the periods next to it", () => {
+    const p = periodFrom(day("2026-11-27"));
+    expect(periodQuery(p)).toBe("period=from&date=2026-11-27");
+    expect(periodQuery(weekOf(day("2026-11-27")))).toBe("date=2026-11-23");
+    expect(ymd(shiftPeriod(p, 1).first)).toBe("2026-12-06");
+    expect(ymd(shiftPeriod(p, -1).first)).toBe("2026-11-18");
+    expect(ymd(shiftPeriod(weekOf(day("2026-11-27")), -1).first)).toBe("2026-11-16");
   });
 });
 

@@ -12,9 +12,11 @@ import {
 import { formatDateTime, formatTime, ukDayString, ukWallClockToUtc } from "@/lib/dates";
 
 /**
- * Weekly site report: every FastField report for one site in one week,
- * Monday to Sunday, day by day — on Reports → Weekly site report, and as one
- * PDF with all the reports in it (WeeklySiteReportPdf.tsx).
+ * Weekly site report: every FastField report for one site over a period, day
+ * by day — on Reports → Weekly site report, and as one PDF with all the
+ * reports in it (WeeklySiteReportPdf.tsx). The period is a week, Monday to
+ * Sunday, or — the owner's option, Dec 2026 — a start date and the next 8
+ * days (27 Nov → 5 Dec: CUSTOM_DAYS days).
  *
  * Which reports are the site's:
  *  - a report on a job, patrol visit or shift belongs to that activity's site;
@@ -29,8 +31,8 @@ import { formatDateTime, formatTime, ukDayString, ukWallClockToUtc } from "@/lib
  * Which day: only the time typed in the form — never the phone's opened /
  * finished times, never the send time. A report goes on the UK day of its
  * typed arrival (else its typed departure). One with no usable typed time
- * can't be put on a day: those FastField received during the week are listed
- * on the page so someone can look, and are not in the PDF.
+ * can't be put on a day: those FastField received during the period are
+ * listed on the page so someone can look, and are not in the PDF.
  */
 
 export type UkDay = { year: number; month: number; day: number };
@@ -38,8 +40,8 @@ export type UkDay = { year: number; month: number; day: number };
 const TZ = "Europe/London";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A typed time is believed up to 72 h before the report was sent (the date
- *  reader's pickReading), so a report typed in the week can arrive up to three
- *  days after it ends — and up to 15 minutes before a typed time. */
+ *  reader's pickReading), so a report typed in the period can arrive up to
+ *  three days after it ends — and up to 15 minutes before a typed time. */
 const ARRIVES_AFTER_MS = 4 * DAY_MS;
 const ARRIVES_BEFORE_MS = 60 * 60 * 1000;
 
@@ -78,26 +80,67 @@ export function mondayOf(d: UkDay): UkDay {
   return addDays(d, -((weekday + 6) % 7));
 }
 
+/** A start date and the next 8 days: 27 November → 5 December. */
+export const CUSTOM_DAYS = 9;
+
 export type ReportWeek = {
-  monday: UkDay;
-  /** Monday … Sunday. */
+  /** "week": Monday to Sunday; "custom": a start date and the next 8 days. */
+  kind: "week" | "custom";
+  /** The first day (a Monday for a week). */
+  first: UkDay;
+  /** Each day, first to last. */
   days: UkDay[];
-  /** Monday 00:00 UK. */
+  /** The first day 00:00 UK. */
   start: Date;
-  /** The next Monday 00:00 UK (not included). A week with a clock change is
-   *  an hour shorter or longer — its days are still whole UK days. */
+  /** 00:00 UK the day after the last (not included). A period with a clock
+   *  change is an hour shorter or longer — its days are still whole UK days. */
   end: Date;
 };
 
-export function weekOf(d: UkDay): ReportWeek {
-  const monday = mondayOf(d);
-  const next = addDays(monday, 7);
+function periodOf(first: UkDay, length: number, kind: ReportWeek["kind"]): ReportWeek {
+  const next = addDays(first, length);
   return {
-    monday,
-    days: Array.from({ length: 7 }, (_, i) => addDays(monday, i)),
-    start: ukWallClockToUtc(monday.year, monday.month, monday.day, 0, 0),
+    kind,
+    first,
+    days: Array.from({ length }, (_, i) => addDays(first, i)),
+    start: ukWallClockToUtc(first.year, first.month, first.day, 0, 0),
     end: ukWallClockToUtc(next.year, next.month, next.day, 0, 0),
   };
+}
+
+/** The week `d` is in, Monday to Sunday. */
+export function weekOf(d: UkDay): ReportWeek {
+  return periodOf(mondayOf(d), 7, "week");
+}
+
+/** `start` and the next 8 days. */
+export function periodFrom(start: UkDay): ReportWeek {
+  return periodOf(start, CUSTOM_DAYS, "custom");
+}
+
+/**
+ * The period a page or download asks for: `period=from&date=YYYY-MM-DD` is
+ * that day and the next 8; otherwise the week of `date` (or of `week`, the
+ * older links' name for it); with no date, this week.
+ */
+export function periodFromParams(
+  p: { period?: string | null; date?: string | null; week?: string | null },
+  now: Date,
+): ReportWeek {
+  const day = parseYmd(p.date) ?? parseYmd(p.week) ?? ukDayOf(now);
+  return p.period === "from" ? periodFrom(day) : weekOf(day);
+}
+
+/** The query for a period: "period=from&date=2026-11-27" or "date=2026-11-23". */
+export function periodQuery(w: ReportWeek): string {
+  return w.kind === "custom" ? `period=from&date=${ymd(w.first)}` : `date=${ymd(w.first)}`;
+}
+
+/** The period just before (-1) or after (+1): a week, or the 9 days next to it. */
+export function shiftPeriod(w: ReportWeek, dir: -1 | 1): ReportWeek {
+  return w.kind === "custom"
+    ? periodFrom(addDays(w.first, dir * CUSTOM_DAYS))
+    : weekOf(addDays(w.first, dir * 7));
 }
 
 const noonOf = (d: UkDay) => ukWallClockToUtc(d.year, d.month, d.day, 12, 0);
@@ -111,17 +154,18 @@ export function dayLabel(d: UkDay): string {
   return `${fmt(d, { weekday: "long" })} ${fmt(d, { day: "numeric", month: "long", year: "numeric" })}`;
 }
 
-/** "Monday 23 – Sunday 29 November 2026", or with both months / years when
- *  the week spans them. */
+/** "Monday 23 – Sunday 29 November 2026", "Friday 27 November – Saturday 5
+ *  December 2026" — with both months / years when the period spans them. */
 export function weekLabel(w: ReportWeek): string {
-  const a = w.monday;
-  const b = w.days[6];
-  const end = `Sunday ${fmt(b, { day: "numeric", month: "long", year: "numeric" })}`;
+  const a = w.first;
+  const b = w.days[w.days.length - 1]!;
+  const wa = fmt(a, { weekday: "long" });
+  const end = `${fmt(b, { weekday: "long" })} ${fmt(b, { day: "numeric", month: "long", year: "numeric" })}`;
   if (a.year !== b.year) {
-    return `Monday ${fmt(a, { day: "numeric", month: "long", year: "numeric" })} – ${end}`;
+    return `${wa} ${fmt(a, { day: "numeric", month: "long", year: "numeric" })} – ${end}`;
   }
-  if (a.month !== b.month) return `Monday ${fmt(a, { day: "numeric", month: "long" })} – ${end}`;
-  return `Monday ${a.day} – ${end}`;
+  if (a.month !== b.month) return `${wa} ${fmt(a, { day: "numeric", month: "long" })} – ${end}`;
+  return `${wa} ${a.day} – ${end}`;
 }
 
 /** A report's typed time within its day: "21:05", "21:05–21:20", or
@@ -178,8 +222,8 @@ export type WeeklyItem = {
 
 export type WeekDay = { day: UkDay; ymd: string; label: string; items: WeeklyItem[] };
 
-/** The week's reports, Monday to Sunday — each day's in typed-time order.
- *  Reports outside the week are left out. */
+/** The period's reports, day by day — each day's in typed-time order.
+ *  Reports outside the period are left out. */
 export function groupWeek(items: WeeklyItem[], week: ReportWeek): WeekDay[] {
   const byDay = new Map(week.days.map((d) => [ymd(d), [] as WeeklyItem[]]));
   for (const it of items) byDay.get(ukDayString(it.span.from))?.push(it);
@@ -211,7 +255,7 @@ export type WeeklySiteReport = {
   weekLabel: string;
   days: WeekDay[];
   total: number;
-  /** The site's reports FastField received this week with no usable typed
+  /** The site's reports FastField received in the period with no usable typed
    *  time — they can't be put on a day, so they aren't in the PDF. */
   undated: UndatedItem[];
 };
@@ -220,7 +264,7 @@ const ref = (id: string) => id.slice(0, 8).toUpperCase();
 
 export async function loadWeeklySiteReport(
   siteId: string,
-  day: UkDay,
+  week: ReportWeek,
 ): Promise<WeeklySiteReport | null> {
   const site = await prisma.site.findUnique({
     where: { id: siteId },
@@ -235,7 +279,6 @@ export async function loadWeeklySiteReport(
     },
   });
   if (!site) return null;
-  const week = weekOf(day);
 
   const rows = await prisma.fastFieldReport.findMany({
     where: {

@@ -4,9 +4,11 @@ import { isUuid } from "@/lib/clientPreview";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import {
-  addDays,
+  CUSTOM_DAYS,
   loadWeeklySiteReport,
-  parseYmd,
+  periodFromParams,
+  periodQuery,
+  shiftPeriod,
   ukDayOf,
   weekLabel,
   weekOf,
@@ -18,9 +20,10 @@ import {
 export const dynamic = "force-dynamic";
 
 /**
- * Weekly site report: every FastField report for one site, Monday to Sunday,
- * day by day — and the whole week as one PDF (/api/reports/weekly). Which
- * reports count, and which day each goes on: lib/reports/weeklySiteReport.ts.
+ * Weekly site report: every FastField report for one site, day by day, over
+ * a week (Monday to Sunday) or a start date and the next 8 days — and the
+ * whole period as one PDF (/api/reports/weekly). Which reports count, and
+ * which day each goes on: lib/reports/weeklySiteReport.ts.
  */
 
 const STATUS_TAG: Partial<Record<WeeklyItem["status"], string>> = {
@@ -35,25 +38,26 @@ function plural(n: number, word: string): string {
 export default async function WeeklySiteReportPage({
   searchParams,
 }: {
-  searchParams: { site?: string; week?: string };
+  searchParams: { site?: string; week?: string; date?: string; period?: string };
 }) {
   const viewer = await requireStaffPage();
   const isAdmin = viewer.role === "ADMIN";
   const now = new Date();
-  const day = parseYmd(searchParams.week) ?? ukDayOf(now);
-  const week = weekOf(day);
+  // A week (Monday to Sunday), or a start date and the next 8 days.
+  const week = periodFromParams(searchParams, now);
+  const custom = week.kind === "custom";
   const siteId = searchParams.site && isUuid(searchParams.site) ? searchParams.site : null;
 
   const [sites, report] = await Promise.all([
     weeklyReportSites(now),
-    siteId ? loadWeeklySiteReport(siteId, day) : Promise.resolve(null),
+    siteId ? loadWeeklySiteReport(siteId, week) : Promise.resolve(null),
   ]);
 
   const thisWeek = weekOf(ukDayOf(now));
-  const isThisWeek = ymd(week.monday) === ymd(thisWeek.monday);
-  const weekHref = (monday: string) =>
-    `/reports/weekly?${siteId ? `site=${siteId}&` : ""}week=${monday}`;
-  const pdfHref = report ? `/api/reports/weekly?site=${report.site.id}&week=${ymd(week.monday)}` : null;
+  const isThisWeek = !custom && ymd(week.first) === ymd(thisWeek.first);
+  const periodHref = (p: typeof week) => `/reports/weekly?${siteId ? `site=${siteId}&` : ""}${periodQuery(p)}`;
+  const pdfHref = report ? `/api/reports/weekly?site=${report.site.id}&${periodQuery(week)}` : null;
+  const inPeriod = custom ? `in these ${CUSTOM_DAYS} days` : "this week";
   const siteTitle = report
     ? report.site.code
       ? `${report.site.name} (${report.site.code})`
@@ -70,7 +74,7 @@ export default async function WeeklySiteReportPage({
               {siteTitle} · {weekLabel(week)}
             </>
           ) : (
-            "Every FastField report for one site, Monday to Sunday, in one file."
+            `Every FastField report for one site, for a week or ${CUSTOM_DAYS} days from a start date, in one file.`
           )
         }
         actions={
@@ -108,25 +112,35 @@ export default async function WeeklySiteReportPage({
           </select>
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium text-slate-700">Any day in the week</span>
-          <input type="date" name="week" defaultValue={ymd(week.monday)} className="input" />
+          <span className="font-medium text-slate-700">Period</span>
+          <select name="period" defaultValue={custom ? "from" : "week"} className="input">
+            <option value="week">Monday to Sunday (the week of the date)</option>
+            <option value="from">The date and the next {CUSTOM_DAYS - 1} days</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium text-slate-700">Date</span>
+          <input type="date" name="date" defaultValue={ymd(week.first)} className="input" />
         </label>
         <button type="submit" className="btn-secondary text-sm min-h-[2.75rem]">
-          Show week
+          Show
         </button>
+        <p className="basis-full text-xs text-slate-500">
+          For example, 27 November with the next {CUSTOM_DAYS - 1} days covers 27 November to 5 December.
+        </p>
       </form>
 
-      <nav aria-label="Week" className="flex flex-wrap items-center gap-2">
-        <Link href={weekHref(ymd(addDays(week.monday, -7)))} className="btn-secondary text-sm">
-          ← Previous week
+      <nav aria-label="Period" className="flex flex-wrap items-center gap-2">
+        <Link href={periodHref(shiftPeriod(week, -1))} className="btn-secondary text-sm">
+          {custom ? `← Previous ${CUSTOM_DAYS} days` : "← Previous week"}
         </Link>
         {!isThisWeek && (
-          <Link href={weekHref(ymd(thisWeek.monday))} className="btn-secondary text-sm">
+          <Link href={periodHref(thisWeek)} className="btn-secondary text-sm">
             This week
           </Link>
         )}
-        <Link href={weekHref(ymd(addDays(week.monday, 7)))} className="btn-secondary text-sm">
-          Next week →
+        <Link href={periodHref(shiftPeriod(week, 1))} className="btn-secondary text-sm">
+          {custom ? `Next ${CUSTOM_DAYS} days →` : "Next week →"}
         </Link>
         <span className="text-sm text-slate-500">
           {weekLabel(week)}
@@ -137,7 +151,7 @@ export default async function WeeklySiteReportPage({
       {!siteId && (
         <EmptyState
           title="Choose a site"
-          blurb="Pick the site and the week, then download all its FastField reports, day by day, in one PDF."
+          blurb="Pick the site and the period, then download all its FastField reports, day by day, in one PDF."
         />
       )}
 
@@ -150,15 +164,15 @@ export default async function WeeklySiteReportPage({
       {report && (
         <>
           <p className="text-sm text-slate-600">
-            <span className="font-medium text-brand-navy">{plural(report.total, "report")}</span> this
-            week. Each report is on the day and at the time the officer typed on it. The PDF has every
-            report in full, with its photos; a busy week can take up to a minute to download.
+            <span className="font-medium text-brand-navy">{plural(report.total, "report")}</span> {inPeriod}.
+            Each report is on the day and at the time the officer typed on it. The PDF has every report in
+            full, with its photos; a busy period can take up to a minute to download.
           </p>
 
           {report.undated.length > 0 && (
             <div className="card p-4 text-sm bg-amber-50 text-amber-900" role="note">
               <p className="font-medium">
-                {plural(report.undated.length, "report")} for this site came in this week with no date typed
+                {plural(report.undated.length, "report")} for this site came in {inPeriod} with no date typed
                 on the form, so {report.undated.length === 1 ? "it isn't" : "they aren't"} in the PDF:
               </p>
               <ul className="mt-2 space-y-1">
@@ -182,7 +196,7 @@ export default async function WeeklySiteReportPage({
 
           {report.total === 0 && report.undated.length === 0 ? (
             <EmptyState
-              title="No FastField reports for this site this week"
+              title={`No FastField reports for this site ${inPeriod}`}
               blurb={
                 isAdmin ? (
                   <>
