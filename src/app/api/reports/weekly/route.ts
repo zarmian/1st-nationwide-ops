@@ -5,14 +5,15 @@ import { isUuid } from "@/lib/clientPreview";
 import { errorCode } from "@/lib/fastfieldIntake";
 import { answerRows, pictureUrls, type AnswerRow } from "@/lib/reports/fastfieldAnswerRows";
 import { loadPhotosForPrint } from "@/lib/reports/pdfPhotos";
-import { loadWeeklySiteReport, parseYmd, ukDayOf, ymd } from "@/lib/reports/weeklySiteReport";
+import { loadWeeklySiteReport, periodFromParams, ymd } from "@/lib/reports/weeklySiteReport";
 import { renderWeeklySiteReportStream } from "@/lib/reports/WeeklySiteReportPdf";
 
 /**
- * Weekly site report as one PDF: every FastField report for the site that
- * week, Monday to Sunday. Staff only.
- * GET /api/reports/weekly?site=<site id>&week=YYYY-MM-DD (any day of the
- * week; defaults to this week, UK).
+ * Weekly site report as one PDF: every FastField report for the site over
+ * the period, day by day. Staff only.
+ * GET /api/reports/weekly?site=<site id>&date=YYYY-MM-DD — the week (Monday
+ * to Sunday) of that day; with &period=from, that day and the next 8 (27 Nov
+ * → 5 Dec). `week=` (older links) works like `date=`; no date = this week, UK.
  *
  * Streamed: a week with many photos can be bigger than the 4.5 MB a
  * function can send in one go. Photos are shrunk for print and given at most
@@ -60,10 +61,17 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Pick a site." }, { status: 400 });
   }
   const now = new Date();
-  const day = parseYmd(url.searchParams.get("week")) ?? ukDayOf(now);
+  const period = periodFromParams(
+    {
+      period: url.searchParams.get("period"),
+      date: url.searchParams.get("date"),
+      week: url.searchParams.get("week"),
+    },
+    now,
+  );
 
   try {
-    const report = await loadWeeklySiteReport(siteId, day);
+    const report = await loadWeeklySiteReport(siteId, period);
     if (!report) return NextResponse.json({ error: "There's no such site." }, { status: 404 });
 
     const rowsById = new Map<string, AnswerRow[]>();
@@ -86,7 +94,11 @@ export async function GET(req: Request) {
       generatedAt: generatedText(now),
     });
 
-    const file = `weekly-report-${slug(report.site.name)}-${ymd(report.week.monday)}.pdf`;
+    const last = report.week.days[report.week.days.length - 1]!;
+    const file =
+      report.week.kind === "custom"
+        ? `site-report-${slug(report.site.name)}-${ymd(report.week.first)}-to-${ymd(last)}.pdf`
+        : `weekly-report-${slug(report.site.name)}-${ymd(report.week.first)}.pdf`;
     return new Response(Readable.toWeb(stream as Readable) as unknown as ReadableStream<Uint8Array>, {
       status: 200,
       headers: {

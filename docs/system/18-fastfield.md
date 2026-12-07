@@ -358,7 +358,7 @@ Some places will never have work in the app to attach their reports to: a site w
 
 ### The weekly site report
 
-Reports → **Weekly site report** gathers every FastField report for one site, Monday to Sunday, and downloads them as one PDF, day by day. A report counts for the site whatever its status — on an activity, waiting, or set aside (a skipped place's reports included); on nothing and matched to no site, the robot's own `pickSite` on its typed name, postcode or GPS decides. It goes on the day of its **typed** time only; one with no usable typed time is listed on the page, not put on a day. Details: [`07-officer-reports-forms.md`](./07-officer-reports-forms.md) (flow E).
+Reports → **Weekly site report** gathers every FastField report for one site over a week (Monday to Sunday), or over a start date and the next 8 days, and downloads them as one PDF, day by day. A report counts for the site whatever its status — on an activity, waiting, or set aside (a skipped place's reports included); on nothing and matched to no site, the robot's own `pickSite` on its typed name, postcode or GPS decides. It goes on the day of its **typed** time only; one with no usable typed time is listed on the page, not put on a day. Details: [`07-officer-reports-forms.md`](./07-officer-reports-forms.md) (flow E).
 
 ### The 24 Nov first-check review
 

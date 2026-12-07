@@ -12,8 +12,9 @@ import type { WeeklySiteReport } from "./weeklySiteReport";
 
 /**
  * Weekly site report PDF: one file with every FastField report for the site
- * that week. Page one: the site, the week and how many reports each day has.
- * Then Monday to Sunday, each day with reports on a new page, its reports in
+ * over the period (a week, or a start date and the next 8 days). Page one:
+ * the site, the period and how many reports each day has. Then day by day,
+ * each day with reports on a new page, its reports in
  * the order of the times typed in them — each in full: its answers in form
  * order, photos, signature. Days without reports show only in the summary.
  */
@@ -230,7 +231,9 @@ function WeeklyDocument({ input }: { input: WeeklyPdfInput }) {
             </View>
           ))}
           <View style={s.sumTotal}>
-            <Text style={s.sumTotalText}>Whole week</Text>
+            <Text style={s.sumTotalText}>
+              {report.week.kind === "custom" ? `All ${report.week.days.length} days` : "Whole week"}
+            </Text>
             <Text style={s.sumTotalCount}>
               {report.total} report{report.total === 1 ? "" : "s"}
             </Text>
