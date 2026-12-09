@@ -32,6 +32,7 @@ edit → commit + push → PR → merge to main → Vercel auto-deploys
 | `NEXTAUTH_SECRET` / `NEXTAUTH_URL` | Auth. `NEXTAUTH_URL` = the live origin. | Yes |
 | `INIT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | One-time admin bootstrap via `/api/admin/init`. | Bootstrap |
 | `CRON_SECRET` | Authorises cron routes (see `src/lib/cronAuth.ts`). | Yes (prod) |
+| `GITHUB_SYNC_TOKEN` | The sync backup timer (`/api/cron/sync-kick`): a **fine-grained** GitHub token for this repository with *Actions: Read and write*, used to start the sync workflows when GitHub skips them. Without it the timer does nothing. See [`13-crons.md`](./13-crons.md). | For the backup timer |
 | `ENCRYPTION_KEY` | AES key for alarm/padlock access codes (`src/lib/crypto.ts`). | If codes stored |
 | `ANTHROPIC_API_KEY` | Telegram bot intent routing (`src/lib/anthropic.ts`). | Bot |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_BOT_USERNAME` / `TELEGRAM_WEBHOOK_SECRET` | Telegram bot. | Bot |
@@ -63,7 +64,7 @@ Customer invoices render from constants in **`src/lib/company.ts`** (name, regis
 
 ## Crons
 
-16 scheduled routes registered in `vercel.json`, all gated by `CRON_SECRET` (`src/lib/cronAuth.ts`). They materialise patrol visits & lock/unlock jobs, sweep visit/shift statuses, drain the WhatsApp and SMS queues, re-check FastField reports every 5 minutes, send the morning Telegram brief and reminders, run payroll summaries, chase overdue invoices and contract renewals, send officer-compliance alerts, run the morning daily check, email the daily client report, and clean up blobs. Full table in [`13-crons.md`](./13-crons.md).
+17 scheduled routes registered in `vercel.json`, all gated by `CRON_SECRET` (`src/lib/cronAuth.ts`). They start the GitHub sync workflows when GitHub skips them, materialise patrol visits & lock/unlock jobs, sweep visit/shift statuses, drain the WhatsApp and SMS queues, re-check FastField reports every 5 minutes, send the morning Telegram brief and reminders, run payroll summaries, chase overdue invoices and contract renewals, send officer-compliance alerts, run the morning daily check, email the daily client report, and clean up blobs. Full table in [`13-crons.md`](./13-crons.md).
 
 ## External-service setup (human-only)
 

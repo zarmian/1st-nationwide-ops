@@ -29,6 +29,10 @@ name: Partner syncs
 # free the second run syncs too; a private repo's free minutes are limited,
 # so there the syncs stay about 4 hours apart. A run started by hand always
 # syncs.
+#
+# The app's backup timer (Vercel cron sync-kick, src/lib/syncKick.ts) starts
+# this workflow by hand (workflow_dispatch) when GitHub has skipped it for 4½
+# hours or more.
 
 on:
   schedule:
