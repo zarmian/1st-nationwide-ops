@@ -214,6 +214,12 @@ Cron `*/15 * * * *` → `GET /api/cron/shift-checks` does four things (summary; 
 
 `/shifts/completed/new` → `recordCompletedShift`: creates a `Shift` at `status COMPLETED` with `actualStartedAt/EndedAt` = the entered times and `scheduledStartsAt/EndsAt` mirroring them (so `/shifts` scheduled-time queries still surface it), `checkIntervalMin = 0` + `graceMinutes = 0` (**disables the check-in cron**), handler own or partner. Snapshots billing + (own-officer only) pay at accounting date = start.
 
+If an **auto-added** shift nobody has checked yet overlaps it at the same site (added by the 9am static-shift check or by Claude — `autoAddedBy`), the person's record **replaces** that one instead of standing beside it (`replaceAutoAddedShift` in `lib/autoAdd.ts`): same row, their times / type / officer or partner / notes, billed and paid again, marked checked, an `auto_added_replaced` history line, and the form lands on that shift's page. So the office can keep recording nights by hand without anything being billed twice.
+
+### 8b. Shifts added automatically
+
+The **9am static-shift check** (see [`19-daily-check.md`](./19-daily-check.md#the-9am-static-shift-check)) adds the nights the guards' FastField rounds show were worked but nobody recorded; Claude can add one on an admin's say-so (`add_static_shift`, scope `activity:add`). Both are made like a recorded completed shift (billed, paid), with `autoAddedBy` (`shift-check` / `claude`) and a history line, and are highlighted **"Auto-added — check it"** on the shift page, `/shifts`, the activities log and Dispatch until someone presses **Looks right** (`autoAddedCheckedAt`) or records the shift by hand.
+
 ### 9. Rota planning
 
 - Officer, `/m/rota`: `AvailabilityToggle` → `setMyAvailability` (`rota/_actions.ts`, `requireUser`) upserts (available) or deletes (unavailable) one `OfficerAvailability` row for a Day or Night half. Also renders read-only "you're on the rota for" assignments; a half taken by an assignment (North's 24 hours take both) is locked.

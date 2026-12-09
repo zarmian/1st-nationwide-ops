@@ -178,7 +178,7 @@ export default async function AuthorizePage({
             <li>
               Create, change or delete anything
               {isAdmin
-                ? " — unless you tick a box below, and then only which shift a FastField report is on, or who did a job, patrol or shift"
+                ? " — unless you tick a box below, and then only which shift a FastField report is on, who did a job, patrol or shift, or adding static shifts and callouts"
                 : ""}
             </li>
             <li>See alarm, padlock or lockbox codes, or anyone&rsquo;s password</li>
@@ -226,6 +226,21 @@ export default async function AuthorizePage({
                 shift as the one who did it, or take them off. Their pay for finished work is worked
                 out again from their rates, and each change is recorded in its history with your
                 name. This changes only who did the work.
+              </span>
+            </label>
+          )}
+          {isAdmin && (
+            <label className="mb-4 flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" name="activity_add" value="1" className="mt-1 h-4 w-4 shrink-0" />
+              <span>
+                <span className="font-medium text-slate-900">
+                  Also let Claude add static shifts and callouts
+                </span>
+                <br />
+                When you ask it to, Claude can record a static guarding or dog handling shift that has
+                ended, or a callout, as you would in the app. Each one is marked &ldquo;Auto-added
+                — check it&rdquo; until someone checks it, is recorded in its history with your name,
+                and nobody is texted or alerted. This only adds shifts and callouts.
               </span>
             </label>
           )}

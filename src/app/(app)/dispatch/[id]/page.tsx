@@ -1,3 +1,5 @@
+import { AutoAddedBadge } from "@/components/AutoAddedBadge";
+import { AutoAddedCheck } from "@/app/(app)/_components/AutoAddedCheck";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -174,10 +176,12 @@ export default async function JobDetailPage({
             {job.reportedViaPartnerApp && (
               <span className="chip-amber">VIA PARTNER APP</span>
             )}
+            <AutoAddedBadge by={job.autoAddedBy} checkedAt={job.autoAddedCheckedAt} />
           </span>
         }
         actions={
           <>
+            {job.autoAddedBy && !job.autoAddedCheckedAt && <AutoAddedCheck kind="job" id={job.id} />}
             {me.role === "ADMIN" && job.status === "CANCELLED" && (
               <RestoreActivityButton
                 kind="job"

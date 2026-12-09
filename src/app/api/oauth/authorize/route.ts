@@ -101,6 +101,8 @@ export async function POST(req: Request) {
   const isAdmin = access.user.role === "ADMIN";
   const fastfieldLink = isAdmin && form.get("fastfield_link") === "1";
   const officer = isAdmin && form.get("activity_officer") === "1";
-  const to = await approveAuthorization(prisma, access.user.id, request, { fastfieldLink, officer });
+  // Adding static shifts and callouts (MCP_ADD_SCOPE).
+  const add = isAdmin && form.get("activity_add") === "1";
+  const to = await approveAuthorization(prisma, access.user.id, request, { fastfieldLink, officer, add });
   return NextResponse.redirect(to, 303);
 }

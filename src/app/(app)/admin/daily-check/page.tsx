@@ -14,6 +14,7 @@ import {
 } from "@/lib/dailyCheck";
 import { SettingsForm } from "./_components/SettingsForm";
 import { OfficerFix } from "./_components/OfficerFix";
+import { StaticShiftsCard } from "./_components/StaticShiftsCard";
 import { syncTimerConfigured } from "@/lib/syncKick";
 
 const OFFICER_CHIP: Record<OfficerFinding["action"], { label: string; className: string }> = {
@@ -74,7 +75,7 @@ export default async function DailyCheckPage({
         title="Daily check"
         backHref="/admin"
         backLabel="Admin"
-        subtitle="Every morning the app looks over everything since the last check: the same visit recorded twice, our own jobs, patrols and shifts with no report, FastField reports whose GPS, site name, form or officer don't fit, incidents Claude finds in the reports, and callouts on the wrong officer. The result is emailed to the office."
+        subtitle="Every morning the app looks over everything since the last check: the same visit recorded twice, our own jobs, patrols and shifts with no report, FastField reports whose GPS, site name, form or officer don't fit, incidents Claude finds in the reports, and callouts on the wrong officer. The result is emailed to the office. At 9am it also adds the static shifts the guards' rounds show were worked but nobody recorded."
       />
 
       <div className="card p-5">
@@ -84,6 +85,8 @@ export default async function DailyCheckPage({
           fallback={fallback}
         />
       </div>
+
+      <StaticShiftsCard />
 
       {!check || !f || !c ? (
         <div className="card p-6 text-center text-sm text-slate-500">

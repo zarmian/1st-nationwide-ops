@@ -15,6 +15,8 @@ Every morning the app looks over everything since the last check and tells the o
 
 Claude also writes a 2–3 sentence **overview** at the top: how the day went and what to look at first.
 
+The page also holds the **9am static-shift check** (below), which doesn't wait for anyone: it adds the static shifts the guards' FastField rounds show were worked but nobody recorded.
+
 ## Data model
 
 Migration `20261018180000_daily_check`, additive.
@@ -22,7 +24,7 @@ Migration `20261018180000_daily_check`, additive.
 | Model | What it is |
 |---|---|
 | `DailyCheck` | One row per run. `periodStart` / `periodEnd` mark which activities were checked. `findings Json` holds the sections (`DailyCheckFindings` in `lib/dailyCheck.ts`), `counts Json` the per-section counts and `total`, and `overview` Claude's text. `trigger` is `cron` or `manual`. `emailedTo` / `emailedAt` record the email. |
-| `DailyCheckSettings` | A single row (id 1): `enabled` (default on) and `recipients` (comma-separated; empty means `ADMIN_EMAIL`). |
+| `DailyCheckSettings` | A single row (id 1): `enabled` (default on) and `recipients` (comma-separated; empty means `ADMIN_EMAIL`). The 9am static-shift check's switch `staticShiftsOn` (default on) and its last run, `staticShiftsRanAt` + `staticShiftsResult` (a `StaticShiftRun`: what it added and what it left, and why) — migration `20261209120000_auto_added`. |
 
 ## Key files
 
@@ -35,6 +37,10 @@ Migration `20261018180000_daily_check`, additive.
 | `src/app/api/cron/daily-check/route.ts` | The morning cron, `30 6 * * *` UTC (07:30 BST / 06:30 GMT), which runs after the 05:07 portal syncs. |
 | `src/app/(app)/admin/daily-check/*` | The page: settings (on/off, recipients), **Run the check now**, the latest or a chosen check, and the history. `setCalloutOfficer` (in `_actions.ts`) and `OfficerFix` are the **Change to …** / **Undo** buttons. |
 | `src/lib/anthropic.ts` | `extractWithTool`: a single forced tool call that returns `{ overview, incidents[] }`. |
+| `src/lib/staticShiftCheck.ts` | The 9am static-shift check: `findMissingStaticShifts` (also the Claude connector's `review_static_shifts`) and `runStaticShiftCheck`. Pure helpers (`uncoveredNights`, `usualSlots`, `proposeShift`, `fitAround`, `isRound`, `isNineUk`) tested in `staticShiftCheck.test.ts`. |
+| `src/lib/autoAdd.ts` | `addStaticShift` (the shift it adds, billed and paid like *Record a completed shift*), `autoAddedShiftAt` + `replaceAutoAddedShift` (a person's own record of the shift replaces it), `markAutoAddedChecked` (**Looks right**). |
+| `src/app/api/cron/static-shifts/route.ts` | The 9am cron (`0 8,9 * * *` UTC — it runs on the one that's 9am in London). |
+| `src/app/(app)/admin/daily-check/_components/StaticShiftsCard.tsx` | Its card: on/off, **Run it now**, the last run, the auto-added shifts nobody has checked, and the nights it left. |
 | `src/lib/email.ts` | Sending, via Resend. |
 
 ## Core flow (`runDailyCheck`)
@@ -112,7 +118,24 @@ Then:
   - It only changes the officer if it is still the one that was seen. So a person's change in the meantime is never overwritten, and a second run changes nothing more.
 - **Undo** on a filled-in job puts it back as it was (no officer, or the company account) and takes the pay with it.
 
+## The 9am static-shift check
+
+Asked for by the owner in Dec 2026: "any shift that wasn't manually added is added". Every day at **9am** (UK, summer or winter) the app looks at the last **7 days** of FastField rounds and adds the static guarding shifts they show were worked but nobody recorded. It's on by default; the switch and **Run it now** are on Admin → Daily check.
+
+**How the office records static guarding** (learned from Oct–Dec 2026, 147 shifts at 33 sites): each night after the event, as one completed shift per site (*Record completed shift*: no check-ins, actual = scheduled times), at the site's fixed times for the weekday — London Shurgard weekdays 18:00–09:00, Saturday 16:00–10:00, Sunday 15:00–09:00; other sites with their own times, some with a day and a night shift at weekends — almost always on the company account (*1st Nationwide Security*). Guarding comes in runs after incidents. The guard files a round on the **Site Patrol Form** about every hour and a half; the robot puts it on the shift if the shift is there. So the sure sign of a missing shift is rounds **waiting** with no shift.
+
+- **Rounds:** waiting reports (`UNMATCHED`, on a form set to On, not taken off an activity) at a site, that are a guard's round — the report says it's a patrol, or doesn't say and the form reports patrols or static / dog-handler shifts or has "patrol" in its name (`isRound`) — with a typed time no shift there covers (30 minutes either side, the robot's rule). Rounds 5+ hours apart are different nights.
+- **The shift for a night** (`proposeShift`): the site's usual times for that weekday, else the client's usual times (its other sites) for that weekday, else the site's usual times on any day — whichever comes first that covers at least half the night's rounds, starting the day of its first round or the day before. A site with a day and a night shift has both as usual times. It's stretched to cover every round and fitted around a shift already recorded just before or after (`fitAround`). With none, from the first round to the last, 30 minutes either side, to the half hour. "Usual" is learned only from shifts a person recorded (or checked) in the last 8 weeks.
+- **Officer:** the one the site's shifts are usually on (in practice the company account), else the company account. The names typed on the rounds go in the shift's notes.
+- **It adds a night only when it's sure:** the site has had a static shift recorded by a person in the last **90 days**, the night has at least **3 rounds**, the shift is over, it's 24 hours or less, and it overlaps no shift. Everything else is listed on the card with the reason (a site that's never had static guarding — e.g. one patrolled a few times a night — too few rounds, not over yet, rounds round the clock, overlapping a shift).
+- **What it adds:** a completed shift like *Record a completed shift* — billed on its hours from the site's rate, the officer paid from their rates (none for the company account) — with `autoAddedBy = "shift-check"`, the notes, and an `added_by_check` history line (no user; *9am check*). Waiting rounds link to it within 5 minutes (`fastfield-recheck`).
+- **Highlighted** "Auto-added — check it" (amber) on the shift, Shifts, the activities log and Dispatch until someone presses **Looks right** on it, then "Auto-added" (grey).
+- **No doubles:** when the office records the same shift by hand (*Record completed shift*, overlapping it at the same site), their record **replaces** the auto-added one: the same row (its rounds stay on it), their times, officer or partner and notes, billed and paid again, marked checked, and an `auto_added_replaced` history line in words. A second run adds nothing more (the rounds are covered).
+- **Logs** carry counts and error codes only.
+
 ## Extension points & gotchas
+
+- **The 9am check's thresholds** (`CHECK_WINDOW_DAYS`, `RECENT_SHIFT_DAYS`, `MIN_ROUNDS_TO_ADD`) are at the top of `staticShiftCheck.ts`. A night longer than 24 hours, or a site guarded round the clock with no shift between, is left for a person. Planned shifts (*New shift*, with a duty link) don't replace an auto-added one — the office records past nights with *Record completed shift*.
 
 - **Swail House duplicates are fixed at source.**
   - The cause was two site records for one site, plus Nexus jobs that weren't matched to our patrols. The records are merged (`lib/siteMerge.ts`).

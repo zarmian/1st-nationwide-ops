@@ -8,6 +8,7 @@ import { fail, ok, okVoid, type ActionResult } from "@/lib/actionResult";
 import { recipientsFrom, runDailyCheck } from "@/lib/dailyCheck";
 import { isUuid } from "@/lib/clientPreview";
 import { setActivityOfficer } from "@/lib/officerAssignment";
+import { runStaticShiftCheck } from "@/lib/staticShiftCheck";
 
 /**
  * "Change to …" / "Undo" on a callout the daily check listed: put the officer
@@ -80,6 +81,34 @@ export async function runDailyCheckNow(): Promise<ActionResult<{ id: string; tot
     return ok({ id: res.id, total: res.counts.total });
   } catch (e: any) {
     console.error("Daily check (run now) failed:", e?.code ?? e?.name ?? "error");
+    return fail("The check didn't finish — try again in a minute.");
+  }
+}
+
+/** The 9am static-shift check on or off. */
+export async function saveStaticShiftsOn(on: boolean): Promise<ActionResult> {
+  await requireAdmin();
+  if (typeof on !== "boolean") return fail("That setting doesn't look right.");
+  await prisma.dailyCheckSettings.upsert({
+    where: { id: 1 },
+    create: { id: 1, staticShiftsOn: on },
+    update: { staticShiftsOn: on },
+  });
+  revalidatePath("/admin/daily-check");
+  return okVoid();
+}
+
+/** Run the static-shift check now: it adds the shifts it's sure of, as at 9am. */
+export async function runStaticShiftsNow(): Promise<ActionResult<{ added: number; notAdded: number }>> {
+  const me = await requireAdmin();
+  try {
+    const run = await runStaticShiftCheck({ trigger: "manual", byUserId: me.id });
+    revalidatePath("/admin/daily-check");
+    revalidatePath("/shifts");
+    revalidatePath("/activities");
+    return ok({ added: run.added.length, notAdded: run.notAdded.length });
+  } catch (e: any) {
+    console.error("Static-shift check (run now) failed:", e?.code ?? e?.name ?? "error");
     return fail("The check didn't finish — try again in a minute.");
   }
 }

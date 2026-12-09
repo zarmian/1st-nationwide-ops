@@ -1,3 +1,5 @@
+import { AutoAddedBadge } from "@/components/AutoAddedBadge";
+import { AutoAddedCheck } from "@/app/(app)/_components/AutoAddedCheck";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -38,6 +40,11 @@ const ACTION_LABEL: Record<string, string> = {
   fastfield_moved_on: "FastField report moved here from another shift",
   fastfield_put_back: "FastField report put back on this shift",
   fastfield_released: "FastField report taken off: its shift was deleted",
+  added_by_check: "Added by the 9am check, from FastField rounds with no shift",
+  added_by_claude: "Added by Claude",
+  auto_added_checked: "Checked: looks right",
+  auto_added_replaced: "Recorded by hand: replaced the auto-added shift",
+  officer_changed: "Officer changed",
 };
 
 /** A history line's label; FastField links and unlinks say who did them. */
@@ -199,6 +206,7 @@ export default async function ShiftDetailPage({
               {TYPE_LABEL[shift.type] ?? shift.type} · {officerLabel} · every{" "}
               {shift.checkIntervalMin} min (+{shift.graceMinutes} buffer)
             </span>
+            <AutoAddedBadge by={shift.autoAddedBy} checkedAt={shift.autoAddedCheckedAt} />
             <Link
               href={`/sites/${shift.site.id}`}
               className="rounded text-brand-blue-dark hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
@@ -209,6 +217,7 @@ export default async function ShiftDetailPage({
         }
         actions={
           <>
+            {shift.autoAddedBy && !shift.autoAddedCheckedAt && <AutoAddedCheck kind="shift" id={shift.id} />}
             <a
               href={`/api/shifts/${shift.id}/report`}
               target="_blank"
@@ -548,7 +557,11 @@ export default async function ShiftDetailPage({
                   </span>
                   <span className="text-xs text-slate-500">
                     {h.user?.name ??
-                      (h.action.startsWith("fastfield_") ? "FastField robot" : "Officer (link)")}{" "}
+                      (h.action.startsWith("fastfield_")
+                        ? "FastField robot"
+                        : h.action === "added_by_check"
+                          ? "9am check"
+                          : "Officer (link)")}{" "}
                     · {fmt(h.createdAt)}
                   </span>
                 </div>

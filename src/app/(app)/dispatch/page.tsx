@@ -715,6 +715,9 @@ export default async function DispatchPage({
     /** Alarm-response SLA inputs (null for non-alarm rows). */
     alarmReceivedAt: Date | null;
     startedAt: Date | null;
+    /** Added automatically (by Claude), and whether someone has checked it. */
+    autoAddedBy?: string | null;
+    autoAddedCheckedAt?: Date | null;
   };
 
   const jobRows: DispatchRow[] = jobs.map((j) => ({
@@ -733,6 +736,8 @@ export default async function DispatchPage({
     handledByPartner: j.handledByPartner,
     alarmReceivedAt: j.alarmEvent?.receivedAt ?? null,
     startedAt: j.startedAt ?? null,
+    autoAddedBy: j.autoAddedBy,
+    autoAddedCheckedAt: j.autoAddedCheckedAt,
   }));
 
   const visitRows: DispatchRow[] = visits.map((v) => ({
@@ -770,6 +775,8 @@ export default async function DispatchPage({
     handledByPartner: s.handledByPartner,
     alarmReceivedAt: null,
     startedAt: s.actualStartedAt ?? null,
+    autoAddedBy: s.autoAddedBy,
+    autoAddedCheckedAt: s.autoAddedCheckedAt,
   }));
 
   const completedView = bucket === "completed" || bucket === "cancelled";
@@ -1309,6 +1316,8 @@ export default async function DispatchPage({
                     priority={j.priority as "HIGH" | "MEDIUM" | "LOW"}
                     overdue={overdue}
                     sla={sla}
+                    autoAddedBy={j.autoAddedBy}
+                    autoAddedCheckedAt={j.autoAddedCheckedAt}
                     actions={
                       <>
                         {canReassign && (

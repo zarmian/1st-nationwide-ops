@@ -13,8 +13,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { loadHiddenScope } from "@/lib/hiddenAccounts";
-import { CONNECTOR_NAME, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE } from "./config";
+import { CONNECTOR_NAME, MCP_ADD_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE } from "./config";
 import { reviewCalloutOfficersTool, setActivityOfficerTool } from "./tools/officers";
+import { addCalloutTool, addStaticShiftTool, reviewStaticShiftsTool } from "./tools/add";
 import type { McpPrincipal } from "./oauth";
 import {
   ACTIVITY_KINDS,
@@ -46,7 +47,7 @@ import {
 
 const VERSION = "1.0.0";
 
-function instructions(isAdmin: boolean, canLink: boolean, canSetOfficer: boolean): string {
+function instructions(isAdmin: boolean, canLink: boolean, canSetOfficer: boolean, canAdd: boolean): string {
   return [
     "Read-only access to the operations system of 1st Nationwide Security Services (UK): sites, scheduled patrols and VPIs, lock/unlocks, alarm responses, callouts, static guarding shifts, keys and officers" +
       (isAdmin ? ", plus officer compliance, customers/partners and finance." : "."),
@@ -64,7 +65,12 @@ function instructions(isAdmin: boolean, canLink: boolean, canSetOfficer: boolean
           "This connection may also change who did a job, patrol visit or shift (set_activity_officer) — put one of our officers on it or take them off. Only do it when the user asks; check with review_callout_officers or get_activity first and say what you'll change. The officer's pay for finished work is worked out again from their rates, and each change is recorded in the activity's history with the user's name and your reason.",
         ]
       : []),
-    ...(canLink || canSetOfficer ? ["Nothing else can be changed through this connection."] : []),
+    ...(canAdd
+      ? [
+          "This connection may also add a static guarding / dog handling shift that has ended (add_static_shift) or a callout (add_callout). Only do it when the user asks. For shifts, check review_static_shifts first (each site's usual pattern, and missing shifts with FastField rounds waiting); for callouts, check list_activities for one already there. Say what you'll add before adding it. Every morning at 9am the app itself adds the static shifts it's sure of (review_static_shifts says which), so add a shift only when the user confirms one the check left. What you add is marked \"Auto-added — check it\" in the app until someone checks it, nobody is notified, and each add is recorded in its history with the user's name and your reason. Never add a shift that hasn't ended.",
+        ]
+      : []),
+    ...(canLink || canSetOfficer || canAdd ? ["Nothing else can be changed through this connection."] : []),
   ].join("\n");
 }
 
@@ -104,6 +110,7 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
   // FastField shift links, and who did a job.
   const canLink = isAdmin && principal.scopes.includes(MCP_FASTFIELD_LINK_SCOPE);
   const canSetOfficer = isAdmin && principal.scopes.includes(MCP_OFFICER_SCOPE);
+  const canAdd = isAdmin && principal.scopes.includes(MCP_ADD_SCOPE);
   const ctx: ToolContext = {
     principal,
     isAdmin,
@@ -113,14 +120,15 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
 
   const server = new McpServer(
     { name: CONNECTOR_NAME, version: VERSION },
-    { instructions: instructions(isAdmin, canLink, canSetOfficer) },
+    { instructions: instructions(isAdmin, canLink, canSetOfficer, canAdd) },
   );
 
   /** Register a tool with audit logging and friendly errors. Read-only
    *  unless `writes` names its write scope: "fastfield_link" (the FastField
-   *  shift-link tools, scope `fastfield:link`) or "officer" (who did a job,
-   *  scope `activity:officer`) — then only registered for an admin whose
-   *  connection has that scope. */
+   *  shift-link tools, scope `fastfield:link`), "officer" (who did a job,
+   *  scope `activity:officer`) or "add" (static shifts and callouts, scope
+   *  `activity:add`) — then only registered for an admin whose connection
+   *  has that scope. */
   function tool<Shape extends z.ZodRawShape>(
     name: string,
     meta: {
@@ -128,13 +136,14 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
       description: string;
       input: Shape;
       adminOnly?: boolean;
-      writes?: "fastfield_link" | "officer";
+      writes?: "fastfield_link" | "officer" | "add";
     },
     run: (args: z.objectOutputType<Shape, z.ZodTypeAny>) => Promise<unknown>,
   ) {
     if (meta.adminOnly && !isAdmin) return;
     if (meta.writes === "fastfield_link" && !canLink) return;
     if (meta.writes === "officer" && !canSetOfficer) return;
+    if (meta.writes === "add" && !canAdd) return;
     server.registerTool(
       name,
       {
@@ -500,6 +509,79 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
       },
     },
     (a) => setActivityOfficerTool(ctx, a),
+  );
+
+  // ── Static shifts and callouts: review (read) and add (scope activity:add) ──
+
+  const ukDateTimeArg = z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Use YYYY-MM-DDTHH:MM (UK time)")
+    .describe("UK local date and time, YYYY-MM-DDTHH:MM");
+
+  tool(
+    "review_static_shifts",
+    {
+      title: "Static shifts: usual pattern and missing ones",
+      description:
+        "Static guarding nights in a UK date window (default the last 7 days, at most 31) that the guard's FastField rounds show were worked but that have no shift: for each, the shift to add (the site's usual times for that day, stretched to cover the rounds), the rounds waiting, the guard names typed on them and the officer the site's shifts are usually on — and whether the app's own 9am check adds it by itself (it adds the ones it's sure of every morning, marked \"Auto-added — check it\") or why not. Also each site's usual pattern and the nights it expects with no shift and no rounds (probably not guarded). Only sites with something missing are listed unless you name a site. No money.",
+      input: {
+        from: dateArg.optional().describe("First UK day (YYYY-MM-DD). Default 6 days ago."),
+        to: dateArg.optional().describe("Last UK day (YYYY-MM-DD). Default today."),
+        site: z.string().max(120).optional().describe("Part of a site's name, its code or postcode."),
+      },
+    },
+    (a) => reviewStaticShiftsTool(ctx, a),
+  );
+
+  tool(
+    "add_static_shift",
+    {
+      title: "Add a static shift that has ended",
+      description:
+        "Record a static guarding (or dog handling) shift that has ended, as the office does with \"Record a completed shift\": worked from start to end, billed and its officer paid. It's marked \"Auto-added — check it\" in the app until someone checks it (or records the shift by hand, which replaces it), nobody is notified, and it's recorded in its history with the user's name and your reason. Refused if it hasn't ended, is over 24 hours, is more than 31 days ago, or another shift at the site overlaps it (unless the user confirms a second shift alongside: alongsideExisting). Waiting FastField rounds at the site in that time link to it within about 5 minutes. Only when the user asks; check review_static_shifts first and say what you'll add.",
+      adminOnly: true,
+      writes: "add",
+      input: {
+        site: z.string().min(2).max(120).describe("The site: its name, code or postcode — it must point to one site."),
+        start: ukDateTimeArg.describe("When the shift started, UK local: YYYY-MM-DDTHH:MM"),
+        end: ukDateTimeArg.describe("When it ended, UK local: YYYY-MM-DDTHH:MM"),
+        officer: z.string().min(2).max(120).describe("The officer's name (or part of it, if it fits only one), their id, or \"none\"."),
+        type: z.enum(["static_guarding", "dog_handling"]).optional().describe("Default static_guarding."),
+        reason: z.string().min(3).max(300).describe("Why, in a few words — kept in the history."),
+        alongsideExisting: z
+          .boolean()
+          .optional()
+          .describe("Only when the user confirms it's a second shift alongside one already there."),
+      },
+    },
+    (a) => addStaticShiftTool(ctx, a),
+  );
+
+  tool(
+    "add_callout",
+    {
+      title: "Add a callout",
+      description:
+        "Add a callout at a site: an alarm response, lock-up, unlock, patrol, VPI or ad hoc job. done=true (the default): recorded as the office does with \"Record a callout\" — attended from `when` to `finished` (or just `when`), billed and its officer paid. done=false: left open for `when` (assigned when an officer is given). It's marked \"Auto-added — check it\" in the app until someone checks it, nobody is notified (no alarm alerts or texts), and it's recorded in its history with the user's name and your reason. Refused when something like it is already at the site around then — the reply lists it — unless the user confirms it's a different one (evenIfSimilar). Only when the user asks; say what you'll add first.",
+      adminOnly: true,
+      writes: "add",
+      input: {
+        site: z.string().min(2).max(120).describe("The site: its name, code or postcode — it must point to one site."),
+        type: z.enum(["alarm_response", "lock", "unlock", "patrol", "vpi", "ad_hoc"]),
+        label: z.string().max(120).optional().describe("The kind as the office names it, e.g. \"Intruder alarm\" or \"Customer unable to exit\"."),
+        when: ukDateTimeArg.describe("When it started / was attended (or is due, if not done), UK local: YYYY-MM-DDTHH:MM"),
+        finished: ukDateTimeArg.optional().describe("When it finished, if done (UK local)."),
+        done: z.boolean().optional().describe("Default true: it has been done."),
+        officer: z.string().min(2).max(120).describe("The officer's name (or part of it, if it fits only one), their id, or \"none\"."),
+        notes: z.string().max(2000).optional().describe("What happened, in plain words."),
+        reason: z.string().min(3).max(300).describe("Why it's being added, in a few words — kept in the history."),
+        evenIfSimilar: z
+          .boolean()
+          .optional()
+          .describe("Only when the user confirms it isn't the similar one already there."),
+      },
+    },
+    (a) => addCalloutTool(ctx, a),
   );
 
   // ── Finance (admin) ──────────────────────────────────────────────────────

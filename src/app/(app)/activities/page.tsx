@@ -27,6 +27,7 @@ import { ReassignOfficer } from "../dispatch/_components/ReassignOfficer";
 import { EditIconLink } from "../dispatch/_components/EditIconLink";
 import { ClickableRow } from "@/components/ClickableRow";
 import { ActivityLink, ACTIVITY_ROW_HOVER } from "@/components/ActivityLink";
+import { AutoAddedBadge } from "@/components/AutoAddedBadge";
 
 export const dynamic = "force-dynamic";
 
@@ -468,6 +469,9 @@ export default async function ActivitiesPage({
     officerId: string | null;
     officerName: string | null;
     possibleDuplicate?: boolean;
+    /** Added automatically (by Claude), and whether someone has checked it. */
+    autoAddedBy?: string | null;
+    autoAddedCheckedAt?: Date | null;
   };
 
   const rows: Row[] = [];
@@ -531,6 +535,8 @@ export default async function ActivitiesPage({
         ? `${j.handledByPartner.name} (partner)`
         : j.assignedTo?.name ?? null,
       possibleDuplicate: j.possibleDuplicate,
+      autoAddedBy: j.autoAddedBy,
+      autoAddedCheckedAt: j.autoAddedCheckedAt,
     });
   }
 
@@ -556,6 +562,8 @@ export default async function ActivitiesPage({
       partnerName: s.site?.partner?.name ?? null,
       officerId: s.officer?.id ?? null,
       officerName: s.officer?.name ?? null,
+      autoAddedBy: s.autoAddedBy,
+      autoAddedCheckedAt: s.autoAddedCheckedAt,
     });
   }
 
@@ -980,6 +988,11 @@ export default async function ActivitiesPage({
                             ⚠ Possible duplicate
                           </span>
                         )}
+                        <AutoAddedBadge
+                          by={r.autoAddedBy}
+                          checkedAt={r.autoAddedCheckedAt}
+                          className="mt-0.5 inline-block"
+                        />
                       </td>
                       <td className="px-4 py-2 text-slate-700">
                         {r.customerName ?? r.partnerName ?? (
