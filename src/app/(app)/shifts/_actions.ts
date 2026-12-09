@@ -20,6 +20,7 @@ import { isSmsConfigured, normaliseE164, sendSms } from "@/lib/sms";
 import { diffFields, logActivity } from "@/lib/audit";
 import { dutyUrl } from "@/lib/dutyLink";
 import { releaseShiftReports } from "@/lib/fastfieldImport";
+import { autoAddedShiftAt, replaceAutoAddedShift } from "@/lib/autoAdd";
 
 const SHIFT_TYPES = ["STATIC_GUARDING", "DOG_HANDLER"] as const;
 const HANDLER_KINDS = ["officer", "partner"] as const;
@@ -516,7 +517,7 @@ export async function recordCompletedShift(
   _prev: ShiftFormState,
   formData: FormData,
 ): Promise<ShiftFormState> {
-  await requireStaff();
+  const me = await requireStaff();
   const parsed = CompletedShiftInput.safeParse({
     siteId: formData.get("siteId")?.toString() ?? "",
     type: formData.get("type")?.toString() ?? "STATIC_GUARDING",
@@ -554,6 +555,30 @@ export async function recordCompletedShift(
         fieldErrors: { handlerPartnerId: ["Not a subcontracting partner"] },
       };
     }
+  }
+
+  // The 9am check (or Claude) may already have added this shift from its
+  // FastField rounds: the person's record replaces it rather than standing
+  // beside it, so nothing is billed twice (lib/autoAdd.ts).
+  const auto = await autoAddedShiftAt(d.siteId, start, end);
+  if (auto) {
+    await replaceAutoAddedShift({
+      id: auto.id,
+      type: d.type,
+      officerId: d.handlerKind === "officer" && d.officerId ? d.officerId : null,
+      handledByPartnerId: d.handlerKind === "partner" ? d.handlerPartnerId! : null,
+      start,
+      end,
+      notes: d.notes ?? null,
+      byUserId: me.id,
+    });
+    revalidatePath("/shifts");
+    revalidatePath(`/shifts/${auto.id}`);
+    revalidatePath("/finance");
+    revalidatePath("/dispatch");
+    revalidatePath("/activities");
+    revalidatePath("/partner/activities");
+    redirect(`/shifts/${auto.id}`);
   }
 
   const created = await prisma.shift.create({

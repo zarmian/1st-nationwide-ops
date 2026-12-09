@@ -166,7 +166,7 @@ export function officerByName(text: string, officers: Named[]): Named {
 }
 
 /** One of our active officers, by id or by name (officerByName); null for "none". */
-async function findOfficer(text: string): Promise<Named | null> {
+export async function findOfficer(text: string): Promise<Named | null> {
   const t = text.trim();
   if (/^(none|nobody|no one|no-one)$/i.test(t)) return null;
   const officers = await prisma.user.findMany({

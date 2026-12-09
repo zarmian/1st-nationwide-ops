@@ -1,3 +1,4 @@
+import { AutoAddedBadge } from "@/components/AutoAddedBadge";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { StatusDot } from "@/components/StatusDot";
@@ -43,6 +44,9 @@ export type ActivityCardProps = {
   sla?: { chip: string; label: string } | null;
   /** Optional inline actions (Edit / Close / Cancel links). */
   actions?: ReactNode;
+  /** Added automatically (by Claude): highlighted until someone checks it. */
+  autoAddedBy?: string | null;
+  autoAddedCheckedAt?: Date | null;
 };
 
 export function ActivityCard({
@@ -59,6 +63,8 @@ export function ActivityCard({
   overdue = false,
   sla,
   actions,
+  autoAddedBy,
+  autoAddedCheckedAt,
 }: ActivityCardProps) {
   return (
     <ClickableRow as="li" href={href} className="px-3 py-2.5 hover:bg-brand-blue-50/40 transition-colors">
@@ -73,6 +79,7 @@ export function ActivityCard({
           {sla && (
             <span className={sla.chip + " text-[10px]"}>{sla.label}</span>
           )}
+          <AutoAddedBadge by={autoAddedBy} checkedAt={autoAddedCheckedAt} className="text-[10px]" />
         </div>
         {status ? (
           <span className="shrink-0">

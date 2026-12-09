@@ -5,6 +5,7 @@
  * status buckets, the admin-only hidden-accounts declutter) — plus a detail
  * lookup for a single record.
  */
+import { autoAddedByText } from "@/lib/autoAddedBy";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -195,6 +196,11 @@ function buildWheres(ctx: ToolContext, f: ActivityFilters) {
   return { job, visit, shift };
 }
 
+/** "auto-added by the 9am check (not checked yet)" / "auto-added by Claude (checked)". */
+function autoAddedNote(by: string, checkedAt: Date | null): string {
+  return `auto-added by ${autoAddedByText(by)} (${checkedAt ? "checked" : "not checked yet"})`;
+}
+
 /**
  * Load activities, earliest first. Each record type is capped at limit+1, so
  * the earliest `limit` rows overall are always exact; `totals` count
@@ -223,6 +229,8 @@ export async function loadActivities(ctx: ToolContext, f: ActivityFilters) {
             possibleDuplicate: true,
             reportedViaPartnerApp: true,
             externalResponder: true,
+            autoAddedBy: true,
+            autoAddedCheckedAt: true,
             site: { select: siteSelect },
             customer: { select: { name: true } },
             partner: { select: { name: true } },
@@ -272,6 +280,8 @@ export async function loadActivities(ctx: ToolContext, f: ActivityFilters) {
             actualStartedAt: true,
             actualEndedAt: true,
             officerNameRaw: true,
+            autoAddedBy: true,
+            autoAddedCheckedAt: true,
             site: {
               select: {
                 ...siteSelect,
@@ -297,6 +307,7 @@ export async function loadActivities(ctx: ToolContext, f: ActivityFilters) {
     const notes: string[] = [];
     if (j.possibleDuplicate) notes.push("possible duplicate of a manually entered job");
     if (j.reportedViaPartnerApp) notes.push("reported in the partner's app");
+    if (j.autoAddedBy) notes.push(autoAddedNote(j.autoAddedBy, j.autoAddedCheckedAt));
     rows.push({
       at: at.getTime(),
       id: j.id,
@@ -369,6 +380,7 @@ export async function loadActivities(ctx: ToolContext, f: ActivityFilters) {
       finished: ukIso(s.actualEndedAt),
       partnerRef: null,
       fastfieldReports: s._count.fastfieldReports,
+      ...(s.autoAddedBy ? { notes: [autoAddedNote(s.autoAddedBy, s.autoAddedCheckedAt)] } : {}),
     });
   }
 
@@ -509,6 +521,8 @@ export async function getActivity(
           partnerReportRef: true,
           reportedViaPartnerApp: true,
           possibleDuplicate: true,
+          autoAddedBy: true,
+          autoAddedCheckedAt: true,
           excludeFromClientReport: true,
           externalResponder: true,
           billedAmount: true,
@@ -588,6 +602,7 @@ export async function getActivity(
       partnerReportRef: job.partnerReportRef,
       reportedViaPartnerApp: job.reportedViaPartnerApp,
       possibleDuplicate: job.possibleDuplicate,
+      ...(job.autoAddedBy ? { added: autoAddedNote(job.autoAddedBy, job.autoAddedCheckedAt) } : {}),
       internalOnly: job.excludeFromClientReport,
       notes: job.notes,
       proofOfPresence: presence({ lat: job.lat, lng: job.lng, at: job.locatedAt }, job.site),
@@ -690,6 +705,8 @@ export async function getActivity(
           payableMinutes: true,
           notes: true,
           officerNameRaw: true,
+          autoAddedBy: true,
+          autoAddedCheckedAt: true,
           billedAmount: true,
           paidAmount: true,
           partnerChargeToUsAmount: true,
@@ -723,6 +740,7 @@ export async function getActivity(
       officer: shift.officer?.name ?? shift.officerNameRaw ?? null,
       subcontractedTo: shift.handledByPartner?.name ?? null,
       notes: shift.notes,
+      ...(shift.autoAddedBy ? { added: autoAddedNote(shift.autoAddedBy, shift.autoAddedCheckedAt) } : {}),
       ...(ctx.isAdmin
         ? {
             money: {

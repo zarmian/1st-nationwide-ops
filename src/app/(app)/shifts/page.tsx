@@ -1,3 +1,4 @@
+import { AutoAddedBadge } from "@/components/AutoAddedBadge";
 import Link from "next/link";
 import type { ComponentType } from "react";
 import {
@@ -200,6 +201,9 @@ export default async function ShiftsPage({
               <span className="font-medium text-brand-navy">
                 {s.site.code ? `${s.site.code} · ` : ""}
                 {s.site.name}
+                {s.autoAddedBy && (
+                  <AutoAddedBadge by={s.autoAddedBy} checkedAt={s.autoAddedCheckedAt} className="ml-2 font-normal" />
+                )}
               </span>
             ),
           },

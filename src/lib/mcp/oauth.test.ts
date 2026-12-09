@@ -121,5 +121,9 @@ describe("grantedScope: each write scope is opt-in", () => {
   it("adds who-did-a-job only when ticked, alone or with shift links", () => {
     expect(grantedScope({ officer: true })).toBe("ops:read activity:officer");
     expect(grantedScope({ fastfieldLink: true, officer: true })).toBe("ops:read fastfield:link activity:officer");
+    expect(grantedScope({ add: true })).toBe("ops:read activity:add");
+    expect(grantedScope({ fastfieldLink: true, officer: true, add: true })).toBe(
+      "ops:read fastfield:link activity:officer activity:add",
+    );
   });
 });

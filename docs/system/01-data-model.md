@@ -133,6 +133,7 @@ The universal unit of dispatched work — alarm response, patrol, lock/unlock, k
 - Links (each unique): `alarmEventId?`, `patrolVisitId?`; plus `shiftId?` (SetNull).
 - Lifecycle: `scheduledFor?`, `startedAt?`, `completedAt?`, `lat/lng?`, `locatedAt?`; cancel audit `cancelledAt?`/`cancelledByUserId?`/`statusBeforeCancel?`.
 - Reporting flags: `reportedViaPartnerApp Boolean` (partner-app job → no ClientReport), `partnerReportRef?`, `recordedByUserId?` (dispatcher-typed → lands APPROVED), `excludeFromClientReport Boolean`.
+- `autoAddedBy?` (`"claude"` = the Claude connector's `add_callout`) + `autoAddedCheckedAt?`: added automatically; highlighted "Auto-added — check it" until someone presses **Looks right**.
 - **Finance snapshot**: `billedAmount/Currency/At`, `paidAmount/Currency/At`, `payRateUnit`, `partnerChargeToUsAmount`/`partnerOfficerPayAmount` (partner-handled), and `invoiceId` (once invoiced).
 - Relation: `formSubmissions`. Many indexes incl. `[siteId, status]`, `[assignedToUserId, status]`, customer, partner, handler, pipeline, scheduledFor, status, shift.
 
@@ -148,6 +149,7 @@ A site's go-live pipeline for a program (Tesco/Shurgard).
 #### Shift
 A static-guarding or dog-handler duty period (own lifecycle, its own finance snapshot).
 - `siteId`, `officerId?`; partner variant: `handledByPartnerId?` (`ShiftHandlerPartner`), `handledByPartnerOfficerId?`, `partnerChargeToUsAmount?`, `partnerOfficerPayAmount?`, `recordedByPartner`.
+- `autoAddedBy?` (`"shift-check"` = the 9am static-shift check, `"claude"` = the Claude connector) + `autoAddedCheckedAt?`: added automatically; highlighted "Auto-added — check it" until someone presses **Looks right** or records the shift by hand (which replaces it).
 - `type ShiftType`, `scheduledStartsAt/EndsAt`, `actualStartedAt?/EndedAt?`, `status ShiftStatus`, `checkIntervalMin @default(60)`, `graceMinutes @default(15)`.
 - Duty link (public, login-free): `publicToken?` unique, `officerNameRaw?`, `linkPhone?`.
 - GPS at start/end: `startLat/Lng`, `startGpsAccuracy`, `startDistanceM`, `startWithinGeofence?` (+ matching `end*`).
@@ -200,7 +202,7 @@ Officers' FastField reports, imported by the FastField robot (see [`18-fastfield
 - `FastFieldSkip`: a place skipped on Admin → FastField — `siteKey` unique (the typed site cut down to lowercase letters and digits), `label`, `createdBy?`, `createdAt`; relation `reports`.
 
 #### DailyCheck · DailyCheckSettings
-The morning check (see [`19-daily-check.md`](./19-daily-check.md)). `DailyCheck`: one row per run — `periodStart`/`periodEnd`, `findings Json` (duplicates, missing reports, report problems, incidents, syncs), `counts Json`, `overview?` (Claude), `trigger` (`cron`/`manual`), `emailedTo?`/`emailedAt?`; index `[trigger, createdAt]`. `DailyCheckSettings`: single row (id 1) — `enabled` (default true), `recipients?` (comma-separated; empty = `ADMIN_EMAIL`).
+The morning check (see [`19-daily-check.md`](./19-daily-check.md)). `DailyCheck`: one row per run — `periodStart`/`periodEnd`, `findings Json` (duplicates, missing reports, report problems, incidents, syncs), `counts Json`, `overview?` (Claude), `trigger` (`cron`/`manual`), `emailedTo?`/`emailedAt?`; index `[trigger, createdAt]`. `DailyCheckSettings`: single row (id 1) — `enabled` (default true), `recipients?` (comma-separated; empty = `ADMIN_EMAIL`), and the 9am static-shift check's `staticShiftsOn` (default true), `staticShiftsRanAt?`, `staticShiftsResult Json?`.
 
 ### Finance & rates
 See `09-finance-billing-pay.md` for the full billing/pay logic.

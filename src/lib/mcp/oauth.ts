@@ -16,6 +16,7 @@ import {
   AUTH_CODE_TTL_SECONDS,
   MCP_FASTFIELD_LINK_SCOPE,
   MCP_OFFICER_SCOPE,
+  MCP_ADD_SCOPE,
   MCP_SCOPE,
   REFRESH_TOKEN_TTL_SECONDS,
   isOurResource,
@@ -176,7 +177,7 @@ export function buildClientRedirect(
 }
 
 /** What an admin ticked on the consent screen. */
-export type WriteChoices = { fastfieldLink?: boolean; officer?: boolean };
+export type WriteChoices = { fastfieldLink?: boolean; officer?: boolean; add?: boolean };
 
 /** The scope we grant: always the read scope (offline_access is implied),
  *  plus each write scope an admin ticked on the consent screen (FastField
@@ -186,6 +187,7 @@ export function grantedScope(opts: WriteChoices = {}): string {
     MCP_SCOPE,
     ...(opts.fastfieldLink ? [MCP_FASTFIELD_LINK_SCOPE] : []),
     ...(opts.officer ? [MCP_OFFICER_SCOPE] : []),
+    ...(opts.add ? [MCP_ADD_SCOPE] : []),
   ].join(" ");
 }
 
@@ -268,7 +270,7 @@ export async function approveAuthorization(
   opts: WriteChoices = {},
 ): Promise<string> {
   const code = newSecret("code");
-  const scope = opts.fastfieldLink || opts.officer ? grantedScope(opts) : request.scope;
+  const scope = opts.fastfieldLink || opts.officer || opts.add ? grantedScope(opts) : request.scope;
   await prisma.mcpGrant.create({
     data: {
       userId,

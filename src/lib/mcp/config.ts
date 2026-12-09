@@ -33,6 +33,15 @@ export const MCP_FASTFIELD_LINK_SCOPE = "fastfield:link";
  */
 export const MCP_OFFICER_SCOPE = "activity:officer";
 
+/**
+ * Write scope 3 (the owner asked for it, Dec 2026): add a static guarding /
+ * dog handling shift that has ended, or a callout — nothing else. Only for an
+ * admin who ticks it on the consent screen. What Claude adds is marked
+ * "Auto-added — check it" in the app until someone checks it, nobody is notified,
+ * and each add is recorded in its history with the admin's name (autoAdd.ts).
+ */
+export const MCP_ADD_SCOPE = "activity:add";
+
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
 export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const AUTH_CODE_TTL_SECONDS = 5 * 60; // 5 minutes
@@ -122,7 +131,7 @@ export function authorizationServerMetadata() {
     authorization_response_iss_parameter_supported: true,
     // offline_access only signals "please send a refresh token" — one is
     // always issued anyway.
-    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, "offline_access"],
+    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, MCP_ADD_SCOPE, "offline_access"],
   };
 }
 
@@ -131,7 +140,7 @@ export function protectedResourceMetadata() {
   return {
     resource: mcpResourceUrl(),
     authorization_servers: [issuerUrl()],
-    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE],
+    scopes_supported: [MCP_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, MCP_ADD_SCOPE],
     bearer_methods_supported: ["header"],
     resource_name: CONNECTOR_NAME,
   };

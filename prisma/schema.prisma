@@ -1152,6 +1152,12 @@ model Job {
   /// job someone entered by hand (same site, type and time, no
   /// partnerActivityRef). Surfaces a ⚠ review badge; never blocks the import.
   possibleDuplicate     Boolean       @default(false)
+  /// Added automatically, not by a person in the app: "claude" = the Claude
+  /// connector's add_callout, on an admin's say-so (lib/autoAdd.ts).
+  /// Highlighted "Auto-added — check it" until someone presses "Looks right"
+  /// (autoAddedCheckedAt).
+  autoAddedBy           String?
+  autoAddedCheckedAt    DateTime?
 
   invoiceId             String?       @db.Uuid
   invoice               Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
@@ -1460,6 +1466,14 @@ model Shift {
   partnerChargeToUsAmount    Decimal?        @db.Decimal(10, 2)
   partnerOfficerPayAmount    Decimal?        @db.Decimal(10, 2)
   recordedByPartner          Boolean         @default(false)
+  /// Added automatically, not by a person in the app: "shift-check" = the
+  /// 9am static-shift check (lib/staticShiftCheck.ts), from FastField rounds
+  /// nobody recorded a shift for; "claude" = the Claude connector's
+  /// add_static_shift, on an admin's say-so (lib/autoAdd.ts). Highlighted
+  /// "Auto-added — check it" until someone presses "Looks right" or records
+  /// the shift by hand, which replaces it (autoAddedCheckedAt).
+  autoAddedBy                String?
+  autoAddedCheckedAt         DateTime?
   type               ShiftType
   scheduledStartsAt  DateTime
   scheduledEndsAt    DateTime
@@ -2168,11 +2182,19 @@ model DailyCheck {
 
 /// Single row (id 1): whether the morning check runs, and who it emails.
 model DailyCheckSettings {
-  id         Int      @id @default(1)
-  enabled    Boolean  @default(true)
+  id                 Int       @id @default(1)
+  enabled            Boolean   @default(true)
   /// Comma-separated email addresses. Empty = the ADMIN_EMAIL address.
-  recipients String?
-  updatedAt  DateTime @updatedAt
+  recipients         String?
+  /// The 9am static-shift check (lib/staticShiftCheck.ts): adds the static
+  /// shifts FastField rounds show were worked but nobody recorded. On unless
+  /// switched off on Admin → Daily check.
+  staticShiftsOn     Boolean   @default(true)
+  /// When it last ran, and what it did (a StaticShiftRun) — shown on Admin →
+  /// Daily check.
+  staticShiftsRanAt  DateTime?
+  staticShiftsResult Json?
+  updatedAt          DateTime  @updatedAt
 }
 
 /// A lease that lets only one copy of a background run work at a time (e.g.

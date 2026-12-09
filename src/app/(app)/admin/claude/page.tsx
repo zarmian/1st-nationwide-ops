@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime, formatTimeAgo } from "@/lib/dates";
 import { roleLabel } from "@/lib/roleLabel";
-import { MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, mcpResourceUrl } from "@/lib/mcp/config";
+import { MCP_ADD_SCOPE, MCP_FASTFIELD_LINK_SCOPE, MCP_OFFICER_SCOPE, mcpResourceUrl } from "@/lib/mcp/config";
 import { getConnectorSettings } from "@/lib/mcp/oauth";
 import { DisconnectButton } from "./_components/DisconnectButton";
 import { OfficeStaffToggle } from "./_components/OfficeStaffToggle";
@@ -29,6 +29,9 @@ const TOOL_LABEL: Record<string, string> = {
   unlink_fastfield_report_from_shift: "Took a FastField report off a shift",
   review_callout_officers: "Callouts on the right officer",
   set_activity_officer: "Changed who did a job",
+  review_static_shifts: "Static shift patterns and missing shifts",
+  add_static_shift: "Added a static shift",
+  add_callout: "Added a callout",
 };
 
 /** Compact "filter: value" summary of what Claude looked up. */
@@ -44,10 +47,11 @@ function describeArgs(args: unknown): string {
 function canChangeText(scope: string): string {
   const s = new Set(scope.split(/\s+/));
   const can = [
-    s.has(MCP_FASTFIELD_LINK_SCOPE) ? "which shift a FastField report is on" : null,
-    s.has(MCP_OFFICER_SCOPE) ? "who did a job, patrol or shift" : null,
+    s.has(MCP_FASTFIELD_LINK_SCOPE) ? "change which shift a FastField report is on" : null,
+    s.has(MCP_OFFICER_SCOPE) ? "change who did a job, patrol or shift" : null,
+    s.has(MCP_ADD_SCOPE) ? "add static shifts and callouts" : null,
   ].filter((x): x is string => x !== null);
-  return can.length ? `Can also change ${can.join(", and ")}.` : "Looks things up only.";
+  return can.length ? `Can also ${can.join(", and ")}.` : "Looks things up only.";
 }
 
 export default async function ClaudeConnectorPage() {
@@ -100,7 +104,7 @@ export default async function ClaudeConnectorPage() {
         title="Claude"
         backHref="/admin"
         backLabel="Admin"
-        subtitle="Connect Claude (claude.ai, the Claude apps or Claude Code) to this system so you can ask it about sites, jobs, patrols, alarms, keys, officers and finance. Claude can only look things up, unless an admin ticks a box when connecting that also lets it change which shift a FastField report is on, or who did a job, patrol or shift. It never sees alarm, padlock or lockbox codes or passwords."
+        subtitle="Connect Claude (claude.ai, the Claude apps or Claude Code) to this system so you can ask it about sites, jobs, patrols, alarms, keys, officers and finance. Claude can only look things up, unless an admin ticks a box when connecting that also lets it change which shift a FastField report is on, change who did a job, patrol or shift, or add static shifts and callouts (marked “Auto-added — check it” until someone checks them). It never sees alarm, padlock or lockbox codes or passwords."
       />
 
       <div className="card p-5 space-y-3">
