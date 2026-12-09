@@ -14,6 +14,7 @@ import {
 } from "@/lib/dailyCheck";
 import { SettingsForm } from "./_components/SettingsForm";
 import { OfficerFix } from "./_components/OfficerFix";
+import { syncTimerConfigured } from "@/lib/syncKick";
 
 const OFFICER_CHIP: Record<OfficerFinding["action"], { label: string; className: string }> = {
   check: { label: "Looks wrong", className: "chip-amber" },
@@ -255,6 +256,17 @@ export default async function DailyCheckPage({
                 </li>
               ))}
             </ul>
+            {syncTimerConfigured() ? (
+              <p className="text-xs text-slate-500">
+                Backup timer on: when GitHub skips the syncs&apos; start times, the app starts them itself (checked
+                every hour).
+              </p>
+            ) : (
+              <p className="text-xs text-amber-800">
+                Backup timer off: it needs a GitHub token (GITHUB_SYNC_TOKEN) in Vercel to start the syncs when
+                GitHub skips them.
+              </p>
+            )}
             {f.unmatchedReports > 0 && (
               <p className="text-slate-700">
                 {f.unmatchedReports} FastField report{f.unmatchedReports === 1 ? " is" : "s are"} waiting
