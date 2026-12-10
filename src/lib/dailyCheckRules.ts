@@ -257,23 +257,69 @@ const INCIDENT_WORDS: { re: RegExp; category: string }[] = [
   { re: /alarm (?:fault|faulty|kept going|won't set|would not set)|fault on the/i, category: "Alarm fault" },
 ];
 
+/** A question without the answer options typed into it: "Fire Services/Police
+ *  Called? Yes/No" is "Fire Services/Police Called?". */
+export function questionText(label: string): string {
+  const q = label
+    .replace(/[\s:–—-]*[([]?\s*(?:yes\s*\/\s*no(?:\s*\/\s*n\/?a)?|y\s*\/\s*n)\s*[)\]]?\s*$/i, "")
+    .trim();
+  return q || label.trim();
+}
+
+/** A question asking whether something bad happened — police or fire called,
+ *  damage, intruders, a break-in… — so that No means it didn't. */
+export function isIncidentQuestion(label: string): boolean {
+  const q = questionText(label);
+  return INCIDENT_WORDS.some((w) => w.re.test(q));
+}
+
+/**
+ * An answer as Yes / No / N/A: the form's Yes/No/N/A control, a switch, a
+ * true/false, or a typed yes or no — for a question, also a plain written no
+ * ("No police called", "None"), unless it goes on to say more ("No, but…").
+ * Null when it's anything else, e.g. a description of what happened.
+ */
+export function yesNoAnswer(a: FastFieldAnswer): "yes" | "no" | "na" | null {
+  const kind = answerKind(a.type);
+  if (kind === "tri") {
+    const n = typeof a.value === "string" ? Number(a.value) : a.value;
+    return n === 1 ? "yes" : n === 0 ? "no" : n === 2 ? "na" : null;
+  }
+  if (typeof a.value === "boolean") return a.value ? "yes" : "no";
+  const raw = typeof a.value === "number" ? String(a.value) : answerText(a.value);
+  if (!raw) return null;
+  const t = raw.toLowerCase().replace(/[.!\s]+$/, "").trim();
+  if (/switch|toggle|bool|yes[\s_-]?no/i.test(a.type)) {
+    if (["1", "true", "on"].includes(t)) return "yes";
+    if (["0", "false", "off"].includes(t)) return "no";
+  }
+  if (/^(?:yes|y|yeah|yep)$/.test(t)) return "yes";
+  if (/^(?:n\/?a|not applicable)$/.test(t)) return "na";
+  if (/^(?:no|n|nope|none|nil|not required|not needed|no need)$/.test(t)) return "no";
+  const asked = /\?/.test(a.label) || /yes\s*\/\s*no/i.test(a.label);
+  if (asked && /^(?:no|none|nil)\b/.test(t) && !/\b(?:but|however|although|except|yes)\b/.test(t)) return "no";
+  return null;
+}
+
 /** Routine "nothing to report" phrasing — not an incident even with a word above. */
 const ALL_CLEAR = /^(?:all (?:secure|fine|ok|good|clear)|no (?:issues?|problems?|incidents?)|nothing to report|n\/?a|none)\.?$/i;
 const NEGATED = /\bno (?:sign of|signs of|evidence of)\b|\bnot? (?:any )?(?:damage|intruders?)\b/i;
 
-/** Incidents found by keyword in a report's written answers (and Yes answers
- *  to incident questions). Used when Claude can't read the reports. */
+/** Incidents found by keyword in a report's written answers, and Yes answers
+ *  to incident questions — the question read with its answer: "Fire
+ *  Services/Police Called? No" is nothing. Used when Claude can't read the
+ *  reports. */
 export function keywordIncidents(answers: FastFieldAnswer[]): { category: string; summary: string }[] {
   const out: { category: string; summary: string }[] = [];
   const seen = new Set<string>();
   for (const a of answers) {
     const kind = answerKind(a.type);
-    if (kind === "tri") {
-      const n = typeof a.value === "string" ? Number(a.value) : a.value;
-      const hit = INCIDENT_WORDS.find((w) => w.re.test(a.label));
-      if (n === 1 && hit && !seen.has(hit.category)) {
+    const yn = yesNoAnswer(a);
+    if (yn) {
+      const hit = INCIDENT_WORDS.find((w) => w.re.test(questionText(a.label)));
+      if (yn === "yes" && hit && !seen.has(hit.category)) {
         seen.add(hit.category);
-        out.push({ category: hit.category, summary: `Answered Yes to “${a.label}”.` });
+        out.push({ category: hit.category, summary: `Answered Yes to “${questionText(a.label)}”.` });
       }
       continue;
     }
@@ -290,22 +336,25 @@ export function keywordIncidents(answers: FastFieldAnswer[]): { category: string
   return out;
 }
 
-/** The written parts of a report for Claude to read: question → answer,
- *  photos and signatures left out, long answers trimmed. */
+/**
+ * The written parts of a report for Claude to read, one "Q: question A:
+ * answer" line each — the question without the answer options typed into it,
+ * Yes/No controls and switches as Yes, No or N/A. A question asking whether
+ * something bad happened (police or fire called, damage…) answered No or N/A
+ * is left out: it says nothing happened, and its wording alone was being read
+ * as an incident. Photos, signatures, GPS and times are left out; long
+ * answers are trimmed.
+ */
 export function reportText(answers: FastFieldAnswer[], maxChars = 1500): string {
   const lines: string[] = [];
   for (const a of answers) {
     const kind = answerKind(a.type);
     if (kind === "photo" || kind === "signature" || kind === "location" || kind === "date") continue;
-    let v: string | null;
-    if (kind === "tri") {
-      const n = typeof a.value === "string" ? Number(a.value) : a.value;
-      v = n === 1 ? "Yes" : n === 0 ? "No" : n === 2 ? "N/A" : null;
-    } else {
-      v = answerText(a.value);
-    }
+    const yn = yesNoAnswer(a);
+    if ((yn === "no" || yn === "na") && isIncidentQuestion(a.label)) continue;
+    const v = yn === "yes" ? "Yes" : yn === "no" ? "No" : yn === "na" ? "N/A" : answerText(a.value);
     if (!v) continue;
-    lines.push(`${a.label.slice(0, 120)}: ${v.slice(0, 400)}`);
+    lines.push(`Q: ${questionText(a.label).slice(0, 120)} A: ${v.slice(0, 400)}`);
   }
   return lines.join("\n").slice(0, maxChars);
 }
