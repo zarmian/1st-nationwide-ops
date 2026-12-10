@@ -265,7 +265,9 @@ function reportedElsewhere(
 
 const CLAUDE_SYSTEM = `You check the reports that security officers of a UK security company file after patrols, static-shift patrol rounds, callouts, lock-ups and unlocks. Each morning you read the last day's reports and tell the office manager what matters.
 
-List ONLY real incidents or security issues the reports mention: break-ins or attempted entry, damage or vandalism, intruders, trespassers or suspicious people or vehicles, police / fire / ambulance called or attending, doors, gates or shutters found open or insecure, alarm faults, fire, smoke, floods or leaks, injuries, theft, people locked in, rough sleepers, and anything else the client would need to know. Ignore routine "all secure" reports and answers of "No". Never invent details or add anything the report doesn't say.
+List ONLY real incidents or security issues the reports mention: break-ins or attempted entry, damage or vandalism, intruders, trespassers or suspicious people or vehicles, police / fire / ambulance called or attending, doors, gates or shutters found open or insecure, alarm faults, fire, smoke, floods or leaks, injuries, theft, people locked in, rough sleepers, and anything else the client would need to know. Ignore routine "all secure" reports. Never invent details or add anything the report doesn't say.
+
+Each report is a list of "Q: … A: …" lines: a question from the form and the officer's answer. Work out what the question asks and what the answer means, and judge by the answer, never by the question's wording. "Q: Fire Services/Police Called? A: Yes" means they were called — an incident. "Q: Site secure? A: No" means it wasn't — an incident. A question only mentioning police, fire, damage or intruders is not an incident on its own: questions like that answered No or N/A have already been left out, because they mean nothing happened.
 
 Severity: high = break-in, intruder on site, emergency services attended, injury, or a site left insecure; medium = damage, an alarm fault, suspicious activity, or something found open and then secured; low = minor things worth knowing.
 

@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   findDuplicatePairs,
+  isIncidentQuestion,
   keywordIncidents,
+  questionText,
   reportIssues,
   reportText,
   samePlaceIds,
+  yesNoAnswer,
   type CheckActivity,
   type ReportCheckInput,
 } from "./dailyCheckRules";
@@ -185,6 +188,57 @@ describe("keywordIncidents", () => {
       "Emergency services",
     );
     expect(keywordIncidents([tri("Fire Services/Police Called? Yes/No", 0)])).toEqual([]);
+    expect(keywordIncidents([tri("Fire Services/Police Called? Yes/No", 2)])).toEqual([]);
+  });
+
+  it("reads a written or switched answer to an incident question as the answer", () => {
+    const q = "Fire Services/Police Called? Yes/No";
+    expect(keywordIncidents([text(q, "No")])).toEqual([]);
+    expect(keywordIncidents([text(q, "No police called.")])).toEqual([]);
+    expect(keywordIncidents([text(q, "None")])).toEqual([]);
+    expect(keywordIncidents([{ key: "s", label: q, type: "Switch", value: false }])).toEqual([]);
+    expect(keywordIncidents([{ key: "s", label: q, type: "Switch", value: "0" }])).toEqual([]);
+    expect(keywordIncidents([{ key: "s", label: q, type: "Switch", value: true }])[0]?.summary).toBe(
+      "Answered Yes to “Fire Services/Police Called?”.",
+    );
+    expect(keywordIncidents([text(q, "Yes - police attended for an intruder")]).map((f) => f.category)).toEqual([
+      "Intruder / suspicious",
+      "Emergency services",
+    ]);
+    expect(keywordIncidents([text(q, "No, but the fire brigade came for a smoke alarm")]).length).toBeGreaterThan(0);
+  });
+
+  it("still finds a written problem that isn't an answer to a question", () => {
+    expect(keywordIncidents([text("Notes", "Not secure - side door")]).map((f) => f.category)).toEqual(["Insecure site"]);
+  });
+});
+
+describe("reading a question with its answer", () => {
+  it("takes the answer options off a question", () => {
+    expect(questionText("Fire Services/Police Called? Yes/No")).toBe("Fire Services/Police Called?");
+    expect(questionText("Any damage (Y/N)")).toBe("Any damage");
+    expect(questionText("Police called? - Yes / No / N/A")).toBe("Police called?");
+    expect(questionText("Notes")).toBe("Notes");
+  });
+
+  it("knows which questions ask whether something bad happened", () => {
+    expect(isIncidentQuestion("Fire Services/Police Called? Yes/No")).toBe(true);
+    expect(isIncidentQuestion("Any damage? Yes/No")).toBe(true);
+    expect(isIncidentQuestion("Site secure on leaving? Yes/No")).toBe(false);
+  });
+
+  it("reads Yes / No / N/A from the form's controls, switches and typed answers", () => {
+    const a = (type: string, value: unknown, label = "Police called?"): Parameters<typeof yesNoAnswer>[0] => ({ key: "k", label, type, value });
+    expect(yesNoAnswer(a("ThreeState", 1))).toBe("yes");
+    expect(yesNoAnswer(a("ThreeState", "0"))).toBe("no");
+    expect(yesNoAnswer(a("ThreeState", 2))).toBe("na");
+    expect(yesNoAnswer(a("Switch", "1"))).toBe("yes");
+    expect(yesNoAnswer(a("Switch", false))).toBe("no");
+    expect(yesNoAnswer(a("MultiLineEntry", "N/A"))).toBe("na");
+    expect(yesNoAnswer(a("MultiLineEntry", "no police called"))).toBe("no");
+    expect(yesNoAnswer(a("MultiLineEntry", "No, but an ambulance came"))).toBeNull();
+    expect(yesNoAnswer(a("MultiLineEntry", "No police called", "Notes"))).toBeNull();
+    expect(yesNoAnswer(a("MultiLineEntry", "Gate damaged"))).toBeNull();
   });
 });
 
@@ -197,6 +251,16 @@ describe("reportText", () => {
       { key: "d", label: "Police called?", type: "ThreeState", value: 0 },
       { key: "e", label: "Notes", type: "MultiLineEntry", value: "Gate damaged" },
     ]);
-    expect(out).toBe("Site Name: Stockwell\nPolice called?: No\nNotes: Gate damaged");
+    expect(out).toBe("Q: Site Name A: Stockwell\nQ: Notes A: Gate damaged");
+  });
+
+  it("leaves out incident questions answered No or N/A, and keeps the rest as question and answer", () => {
+    const out = reportText([
+      { key: "a", label: "Fire Services/Police Called? Yes/No", type: "ThreeState", value: 0 },
+      { key: "b", label: "Any damage? Yes/No", type: "ThreeState", value: 2 },
+      { key: "c", label: "Site secure on leaving? Yes/No", type: "ThreeState", value: 0 },
+      { key: "d", label: "Intruders seen? Yes/No", type: "Switch", value: true },
+    ]);
+    expect(out).toBe("Q: Site secure on leaving? A: No\nQ: Intruders seen? A: Yes");
   });
 });
