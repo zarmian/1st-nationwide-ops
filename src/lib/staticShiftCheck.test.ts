@@ -7,6 +7,7 @@ import {
   guardNames,
   isNineUk,
   isRound,
+  onSite,
   proposeShift,
   uncoveredNights,
   usualSlot,
@@ -148,6 +149,23 @@ describe("isRound", () => {
   it("not a report that says it's another visit, nor an alarm form", () => {
     expect(isRound("LOCK", patrolForm)).toBe(false);
     expect(isRound(null, { jobType: "ALARM_RESPONSE", name: "Alarm Response" })).toBe(false);
+  });
+});
+
+describe("onSite", () => {
+  const site = { lat: 51.5, lng: -0.1, geofenceRadiusM: null };
+  it("counts a round whose map location is at the site (within 500 m)", () => {
+    expect(onSite({ lat: 51.5027, lng: -0.1 }, site)).toBe(true); // ~300 m
+  });
+  it("not one filed well away from the site", () => {
+    expect(onSite({ lat: 51.52, lng: -0.1 }, site)).toBe(false); // ~2.2 km
+  });
+  it("uses the site's geofence when it's larger", () => {
+    expect(onSite({ lat: 51.507, lng: -0.1 }, { ...site, geofenceRadiusM: 1000 })).toBe(true); // ~780 m
+  });
+  it("goes by the site name when there's no GPS or no site location", () => {
+    expect(onSite({ lat: null, lng: null }, site)).toBe(true);
+    expect(onSite({ lat: 51.52, lng: -0.1 }, { lat: null, lng: null, geofenceRadiusM: null })).toBe(true);
   });
 });
 

@@ -40,8 +40,8 @@ export function StaticShiftControls({ on: on0 }: { on: boolean }) {
         <span>
           <span className="font-medium text-slate-900">Add missing static shifts at 9am every day</span>
           <span className="block text-sm text-slate-500">
-            Nights with a guard&rsquo;s FastField rounds but no shift get their shift, at the site&rsquo;s usual times,
-            marked &ldquo;Auto-added — check it&rdquo;.
+            Nights with Site Patrol Form rounds at a site but no shift get their shift, at the site&rsquo;s usual
+            times, marked &ldquo;Auto-added — check it&rdquo;.
           </span>
         </span>
       </label>

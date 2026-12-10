@@ -13,29 +13,34 @@
  * missing shift is the guard's rounds waiting with no shift — not the weekly
  * pattern alone (a run that has ended would look "missing").
  *
- * The evidence: rounds — reports on a patrol form (or one set to report
- * static / dog-handler shifts) set to On, waiting at a site (not taken off an
- * activity), with a typed time that no shift there covers (30 minutes either
+ * The owner's rule (Dec 2026): what decides it is whether a static guard was
+ * on site — not how many rounds came in, not who filed them (guards keep
+ * changing), not whether the site has had shifts before. A round on the Site
+ * Patrol Form at a site means a guard was there, and the night needs a shift.
+ *
+ * A round: a report on the Site Patrol Form (a patrol form, or one set to
+ * report static / dog-handler shifts) set to On, waiting at a site (not taken
+ * off an activity), placed there by its site name and map location — its GPS,
+ * when it has one, within 500 m of the site (or the site's own geofence, if
+ * larger) — with a typed time that no shift there covers (30 minutes either
  * side, the robot's rule). A report that says it's another kind of visit (a
  * lock-up, an alarm) isn't a round. Rounds 5+ hours apart are different
  * nights.
  *
- * The shift for a night: the site's usual one for that weekday, else the
- * client's usual one (at its other sites) for that weekday, else the site's
- * usual one on any day — the first of those that covers at least half the
- * night's rounds, starting on the day of its first round or the day before —
+ * The shift for a night: the site's usual one for that weekday if it covers
+ * at least half the night's rounds, else the client's usual one (at its other
+ * sites) for that weekday, else the site's usual one on any day, if it covers
+ * them all — starting on the day of its first round or the day before —
  * stretched to cover them all, and fitted around a shift already recorded
  * just before or after (a site with day and night shifts). With none, from
  * the first round to the last, 30 minutes either side, to the half hour. "Usual" is learned from shifts a
  * person recorded (or checked), never from ones added automatically that
  * nobody has checked. The officer is the one usually on the site's shifts
- * (mostly the company account), else the company account; the guard names
- * typed on the rounds go in the notes.
+ * (mostly the company account), else the company account.
  *
- * The 9am check adds a night only when it's sure: the site has had a static
- * shift a person recorded in the last 90 days, the night has at least 3
- * rounds, the shift is over, it's 24 hours or less and it overlaps no shift
- * at the site. Everything else is listed on Admin → Daily check for a person.
+ * The 9am check adds every such night whose shift is over, is 24 hours or
+ * less and overlaps no shift at the site. The rest (not over yet, longer, in
+ * the way of a shift) are listed on Admin → Daily check for a person.
  * A person who records the shift by hand later replaces the one it added
  * (lib/autoAdd.ts replaceAutoAddedShift), so nothing is billed twice.
  */
@@ -43,6 +48,7 @@ import { prisma } from "@/lib/db";
 import { extractFacts, reportSpan, type FastFieldAnswer } from "@/lib/fastfield";
 import { formatDateTime, formatTime, ukDayString, ukWallClockToUtc } from "@/lib/dates";
 import { isCompanyAccount } from "@/lib/calloutOfficers";
+import { haversineMeters } from "@/lib/geo";
 import { addStaticShift, AUTO_ADDED_BY_CHECK } from "@/lib/autoAdd";
 import { LOOKBACK_DAYS, ukMoment, type PastShift } from "@/lib/staticShiftPattern";
 
@@ -58,10 +64,10 @@ const ARRIVES_AFTER_MS = 4 * DAY_MS;
 
 /** The 9am check looks at the nights of the last week. */
 export const CHECK_WINDOW_DAYS = 7;
-/** It adds shifts only at sites with a static shift a person recorded this recently. */
-export const RECENT_SHIFT_DAYS = 90;
-/** …and only for nights with at least this many rounds. */
-export const MIN_ROUNDS_TO_ADD = 3;
+/** The site's usual officer and kind of shift are learned from this far back. */
+const LEARN_DAYS = 90;
+/** A round's GPS this close to the site (or within its geofence) is on site. */
+export const ON_SITE_M = 500;
 /** Longest shift it adds. */
 const MAX_SHIFT_MS = 24 * HOUR_MS;
 
@@ -69,6 +75,17 @@ export type Round = { at: Date; name: string | null };
 
 /** What a guard's round is filed as. */
 const ROUND_KINDS = new Set(["PATROL", "STATIC_GUARDING_SHIFT", "DOG_HANDLER_SHIFT"]);
+
+/** Whether a report's map location puts it at the site: within 500 m (or the
+ *  site's geofence, if larger). With no GPS on the report, or no location for
+ *  the site, its site name decides (the robot matched it). */
+export function onSite(
+  report: { lat: number | null; lng: number | null },
+  site: { lat: number | null; lng: number | null; geofenceRadiusM: number | null },
+): boolean {
+  if (report.lat == null || report.lng == null || site.lat == null || site.lng == null) return true;
+  return haversineMeters(report.lat, report.lng, site.lat, site.lng) <= Math.max(ON_SITE_M, site.geofenceRadiusM ?? 0);
+}
 
 /** Whether a report is a guard's round: it says it's a patrol, or doesn't
  *  say and is on a patrol form (or one reporting static / dog-handler shifts). */
@@ -184,7 +201,10 @@ export function proposeShift(
       for (const slot of slots.slice(0, 4)) {
         const span = slotOn(day, slot);
         const covered = night.filter((r) => covers(span, r.at)).length;
-        if (covered * 2 >= night.length) cands.push({ ...span, timesFrom, rank, covered, count: slot.count });
+        // The site's own times for the day if they cover at least half the
+        // rounds (stretched to the rest); the fallbacks only if they cover all.
+        const fits = rank === 0 ? covered * 2 >= night.length : covered === night.length;
+        if (fits) cands.push({ ...span, timesFrom, rank, covered, count: slot.count });
       }
     });
   }
@@ -287,10 +307,28 @@ export async function findMissingStaticShifts(opts: {
       siteId: opts.siteIds ? { in: opts.siteIds } : { not: null },
       submittedAt: { gte: new Date(from.getTime() - DAY_MS), lte: new Date(until.getTime() + ARRIVES_AFTER_MS) },
     },
-    select: { siteId: true, submittedAt: true, answers: true, form: { select: { jobType: true, name: true } } },
+    select: {
+      siteId: true,
+      submittedAt: true,
+      answers: true,
+      lat: true,
+      lng: true,
+      form: { select: { jobType: true, name: true } },
+    },
   });
+  const siteSpots = new Map(
+    (
+      await prisma.site.findMany({
+        where: { id: { in: Array.from(new Set(reports.map((r) => r.siteId!))) } },
+        select: { id: true, lat: true, lng: true, geofenceRadiusM: true },
+      })
+    ).map((x) => [x.id, x]),
+  );
   const roundsBySite = new Map<string, Round[]>();
   for (const r of reports) {
+    // Placed at the site by its map location as well as its site name.
+    const spot = siteSpots.get(r.siteId!);
+    if (spot && !onSite(r, spot)) continue;
     const facts = extractFacts({
       submittedAt: r.submittedAt,
       answers: (Array.isArray(r.answers) ? r.answers : []) as FastFieldAnswer[],
@@ -303,7 +341,7 @@ export async function findMissingStaticShifts(opts: {
   const siteIds = Array.from(new Set([...roundsBySite.keys(), ...(opts.siteIds ?? [])]));
   if (!siteIds.length) return [];
 
-  const recentFrom = new Date(now.getTime() - RECENT_SHIFT_DAYS * DAY_MS);
+  const recentFrom = new Date(now.getTime() - LEARN_DAYS * DAY_MS);
   const [sites, shifts, people] = await Promise.all([
     prisma.site.findMany({
       where: { id: { in: siteIds }, active: true },
@@ -350,8 +388,8 @@ export async function findMissingStaticShifts(opts: {
       start: new Date(Math.min(s.scheduledStartsAt.getTime(), s.actualStartedAt?.getTime() ?? Infinity)),
       end: new Date(Math.max(s.scheduledEndsAt.getTime(), s.actualEndedAt?.getTime() ?? 0)),
     }));
-    // What a person recorded (or checked) — what the usual times and officer
-    // are learned from, and what makes the site one with static guarding.
+    // What a person recorded (or checked) — what the usual times, officer and
+    // kind of shift are learned from.
     const byPeople = here.filter((s) => !s.autoAddedBy || s.autoAddedCheckedAt);
     const recent = byPeople.filter((s) => s.scheduledStartsAt >= recentFrom && s.scheduledStartsAt < now);
     const recorded = recent
@@ -377,11 +415,8 @@ export async function findMissingStaticShifts(opts: {
       const fitted = fitAround(proposed, night[0]!.at, night[night.length - 1]!.at, spans);
       const p = { ...proposed, ...(fitted ?? {}) };
       const overlap = fitted ? null : spans.find((s) => s.start < p.end && s.end > p.start);
-      const notAdded = !recent.length
-        ? `${site.name} has had no static shift recorded in the last ${RECENT_SHIFT_DAYS} days, so these may not be a static guard's rounds (a patrol?). Add the shift by hand if it was guarded.`
-        : night.length < MIN_ROUNDS_TO_ADD
-          ? `Only ${night.length} round${night.length === 1 ? "" : "s"} — too few to be sure it was a static shift. Add it by hand if it was.`
-          : p.end > now
+      const notAdded =
+        p.end > now
             ? "The shift isn't over yet — the next check adds it."
             : p.end.getTime() - p.start.getTime() > MAX_SHIFT_MS
               ? "Its rounds run for more than 24 hours — add the shifts by hand."
@@ -494,7 +529,7 @@ export async function runStaticShiftCheck(opts: {
       run.notAdded.push({ ...row, why: n.notAdded });
       continue;
     }
-    const roundsText = `${n.rounds} FastField rounds (${formatDateTime(n.firstRound)}–${formatTime(n.lastRound)})`;
+    const roundsText = `${n.rounds} Site Patrol Form round${n.rounds === 1 ? "" : "s"} (${n.rounds === 1 ? formatDateTime(n.firstRound) : `${formatDateTime(n.firstRound)}–${formatTime(n.lastRound)}`})`;
     const res = await addStaticShift({
       siteId: n.siteId,
       type: n.type,
@@ -504,9 +539,7 @@ export async function runStaticShiftCheck(opts: {
       by: AUTO_ADDED_BY_CHECK,
       byUserId: opts.byUserId ?? null,
       reason: `${roundsText} with no shift; times from ${TIMES_FROM_TEXT[n.timesFrom]}`,
-      notes: `Added by the 9am check: ${roundsText} with no shift recorded.${
-        n.guardNames.length ? ` Name${n.guardNames.length === 1 ? "" : "s"} typed on the rounds: ${n.guardNames.join(", ")}.` : ""
-      } Times from ${TIMES_FROM_TEXT[n.timesFrom]} — check them, and the officer.`,
+      notes: `Added by the 9am check: ${roundsText} at the site with no shift recorded. Times from ${TIMES_FROM_TEXT[n.timesFrom]} — check them, and the officer.`,
       now,
     });
     if (res.ok) run.added.push({ ...row, shiftId: res.id, billed: res.billed });
