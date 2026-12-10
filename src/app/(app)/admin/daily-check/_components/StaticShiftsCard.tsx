@@ -2,12 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { formatDateTime, formatTime } from "@/lib/dates";
 import { autoAddedByText } from "@/lib/autoAddedBy";
-import {
-  CHECK_WINDOW_DAYS,
-  MIN_ROUNDS_TO_ADD,
-  RECENT_SHIFT_DAYS,
-  type StaticShiftRun,
-} from "@/lib/staticShiftCheck";
+import { CHECK_WINDOW_DAYS, type StaticShiftRun } from "@/lib/staticShiftCheck";
 import { StaticShiftControls } from "./StaticShiftControls";
 
 const SHOW = 50;
@@ -43,12 +38,13 @@ export async function StaticShiftsCard() {
       <div className="px-4 py-3 border-b border-slate-100 space-y-1">
         <h2 className="font-semibold text-brand-navy">Static shifts — the 9am check</h2>
         <p className="text-xs text-slate-500">
-          Every day at 9am the app looks at the last {CHECK_WINDOW_DAYS} days of FastField rounds. A night with a
-          guard&rsquo;s rounds but no shift recorded gets its shift: at the site&rsquo;s usual times for that day, on
-          the officer its shifts are usually on, and billed like &ldquo;Record a completed shift&rdquo;. It&rsquo;s
-          marked &ldquo;Auto-added — check it&rdquo; until someone presses &ldquo;Looks right&rdquo; on it. The check
-          only adds a night at a site that has had a static shift in the last {RECENT_SHIFT_DAYS} days, with at least{" "}
-          {MIN_ROUNDS_TO_ADD} rounds; it lists the rest below. If you record the same shift by hand, your entry
+          Every day at 9am the app looks at the last {CHECK_WINDOW_DAYS} days of FastField rounds. A Site Patrol Form
+          round at a site — placed there by its site name and map location — means a static guard was on site, so a
+          night with rounds but no shift recorded gets its shift, however many rounds came in and whoever filed them:
+          at the site&rsquo;s usual times for that day, on the officer its shifts are usually on, and billed like
+          &ldquo;Record a completed shift&rdquo;. It&rsquo;s marked &ldquo;Auto-added — check it&rdquo; until someone
+          presses &ldquo;Looks right&rdquo; on it. Nights it can&rsquo;t add yet (not over, longer than 24 hours, or in
+          the way of a shift already there) are listed below. If you record the same shift by hand, your entry
           replaces the auto-added one, so nothing is billed twice.
         </p>
       </div>
@@ -92,10 +88,10 @@ export async function StaticShiftsCard() {
         <>
           <div className="px-4 py-2 bg-slate-50 border-y border-slate-100">
             <h3 className="text-sm font-medium text-slate-800">
-              Rounds with no shift that the check didn&rsquo;t add ({run.notAdded.length})
+              Nights with rounds that the check couldn&rsquo;t add ({run.notAdded.length})
             </h3>
             <p className="text-xs text-slate-500">
-              From its last run. Record the shift by hand if the site was guarded that night.
+              From its last run, with the reason. Record the shift by hand, or wait for the next run.
             </p>
           </div>
           <ul className="divide-y divide-slate-100">
@@ -105,7 +101,6 @@ export async function StaticShiftsCard() {
                   <span className="font-medium text-slate-900">{n.site}</span>
                   <span className="text-slate-600">
                     {formatDateTime(n.start)}–{formatTime(n.end)} · {n.rounds} round{n.rounds === 1 ? "" : "s"}
-                    {n.guardNames.length ? ` · ${n.guardNames.join(", ")}` : ""}
                   </span>
                   <Link href={`/sites/${n.siteId}`} className="ml-auto text-xs text-brand-blue-dark hover:underline">
                     Site →

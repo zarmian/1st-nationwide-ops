@@ -8,13 +8,7 @@
  * that have no shift and no rounds — probably not guarded. No money.
  */
 import { prisma } from "@/lib/db";
-import {
-  CHECK_WINDOW_DAYS,
-  MIN_ROUNDS_TO_ADD,
-  RECENT_SHIFT_DAYS,
-  TIMES_FROM_TEXT,
-  findMissingStaticShifts,
-} from "@/lib/staticShiftCheck";
+import { CHECK_WINDOW_DAYS, ON_SITE_M, TIMES_FROM_TEXT, findMissingStaticShifts } from "@/lib/staticShiftCheck";
 import { describePattern, expectedShifts, learnPattern, missingShifts } from "@/lib/staticShiftPattern";
 import { matchSites, resolveDayRange, siteLabel, ukDayOffset, ukIso, ukToday, type ToolContext } from "./common";
 
@@ -88,7 +82,7 @@ export async function reviewStaticShiftsTool(ctx: ToolContext, input: { from?: s
       on: settings?.staticShiftsOn ?? true,
       lastRan: ukIso(settings?.staticShiftsRanAt ?? null),
     },
-    howItWorks: `The office records each guarded night after it, as one completed shift per site at the site's usual times for that weekday, mostly on the company's own officer account (1st Nationwide Security). A shift is missing when the guard's FastField rounds (patrol-form reports) at the site are waiting with no shift within 30 minutes of their typed time; rounds 5+ hours apart are different nights. For each such night: the shift to add — the site's usual times for that day, else the client's usual times at its other sites, else the site's usual times on any day, stretched to cover the rounds; with none, from the first round to the last with 30 minutes either side — the guard names typed on the rounds (free text, often not app users), and the officer the site's shifts are usually on. Every day at 9am the app adds, by itself, each such night of the last ${CHECK_WINDOW_DAYS} days at a site with a static shift recorded by a person in the last ${RECENT_SHIFT_DAYS} days, with ${MIN_ROUNDS_TO_ADD}+ rounds, that's over, 24 hours or less and overlapping no shift — marked "Auto-added — check it"; the9amCheck says which. Add the others with add_static_shift only when the user confirms they were guarded. usualNightsWithNoShiftAndNoRounds: nights the pattern expects with no shift and no rounds — probably not guarded; don't add those unless the user knows they were. Only sites with something missing are listed unless you name a site.`,
+    howItWorks: `The office records each guarded night after it, as one completed shift per site at the site's usual times for that weekday, mostly on the company's own officer account (1st Nationwide Security). The owner's rule: a round on the Site Patrol Form at a site — placed there by its site name and map location (GPS within ${ON_SITE_M} m of the site, or its geofence) — means a static guard was on site, and the night needs a shift, however many rounds came in, whoever filed them and whether or not the site has had shifts before. A shift is missing when such rounds are waiting with no shift within 30 minutes of their typed time; rounds 5+ hours apart are different nights. For each such night: the shift to add — the site's usual times for that day, else the client's usual times at its other sites, else the site's usual times on any day, stretched to cover the rounds; with none, from the first round to the last with 30 minutes either side — the guard names typed on the rounds (free text, often not app users), and the officer the site's shifts are usually on. Every day at 9am the app adds, by itself, each such night of the last ${CHECK_WINDOW_DAYS} days that's over, 24 hours or less and overlapping no shift — marked "Auto-added — check it"; the9amCheck says which, and why not for the rest. Add those with add_static_shift only when the user asks. usualNightsWithNoShiftAndNoRounds: nights the pattern expects with no shift and no rounds — probably not guarded; don't add those unless the user knows they were. Only sites with something missing are listed unless you name a site.`,
     sites: out,
   };
 }
