@@ -249,7 +249,11 @@ const INCIDENT_WORDS: { re: RegExp; category: string }[] = [
   { re: /intruder|trespass|suspicious (?:person|people|male|female|vehicle|activity)|rough sleeper/i, category: "Intruder / suspicious" },
   { re: /damage|smashed|broken (?:window|glass|lock|door|gate)|vandal|graffiti/i, category: "Damage" },
   { re: /police|fire brigade|fire service|ambulance|999/i, category: "Emergency services" },
-  { re: /\bfire\b|smoke|flood|water leak|leaking/i, category: "Fire / water" },
+  // Not fire doors, exits, escapes, extinguishers and the like: those are things checked.
+  {
+    re: /\bfire\b(?!\s*(?:doors?|exits?|escapes?|extinguishers?|blankets?|points?|assembly|safety|drills?|panels?|routes?|equipment|signs?))|smoke|flood|water leak|leaking/i,
+    category: "Fire / water",
+  },
   { re: /left open|found open|insecure|unlocked|not secure|unsecured/i, category: "Insecure site" },
   { re: /stolen|theft|missing items/i, category: "Theft" },
   { re: /injur|hurt|accident/i, category: "Injury" },
@@ -266,9 +270,20 @@ export function questionText(label: string): string {
   return q || label.trim();
 }
 
+/** A routine check: was something checked, secured, locked, set, closed…
+ *  ("All Floors/Fire Doors/Windows Checked?", "Site secure on leaving?") —
+ *  Yes means it was done, No means it wasn't or something was wrong. */
+export function isCheckQuestion(label: string): boolean {
+  return /\b(?:checked|check(?:ed)?\s+(?:ok|done)|secure[ds]?|locked|set|closed|shut|tested|inspected|patrolled|in order|all ok|working)\b/i.test(
+    questionText(label),
+  );
+}
+
 /** A question asking whether something bad happened — police or fire called,
- *  damage, intruders, a break-in… — so that No means it didn't. */
+ *  damage, intruders, a break-in… — so that No means it didn't. A routine
+ *  check is never one, whatever it names ("Fire Doors … Checked?"). */
 export function isIncidentQuestion(label: string): boolean {
+  if (isCheckQuestion(label)) return false;
   const q = questionText(label);
   return INCIDENT_WORDS.some((w) => w.re.test(q));
 }
@@ -316,10 +331,20 @@ export function keywordIncidents(answers: FastFieldAnswer[]): { category: string
     const kind = answerKind(a.type);
     const yn = yesNoAnswer(a);
     if (yn) {
-      const hit = INCIDENT_WORDS.find((w) => w.re.test(questionText(a.label)));
+      const q = questionText(a.label);
+      // A routine check answered No: it wasn't done, or something was wrong.
+      if (isCheckQuestion(a.label)) {
+        const category = /secure|lock|clos|shut/i.test(q) ? "Insecure site" : "Check not done";
+        if (yn === "no" && !seen.has(category)) {
+          seen.add(category);
+          out.push({ category, summary: `Answered No to “${q}”.` });
+        }
+        continue;
+      }
+      const hit = isIncidentQuestion(a.label) ? INCIDENT_WORDS.find((w) => w.re.test(q)) : undefined;
       if (yn === "yes" && hit && !seen.has(hit.category)) {
         seen.add(hit.category);
-        out.push({ category: hit.category, summary: `Answered Yes to “${questionText(a.label)}”.` });
+        out.push({ category: hit.category, summary: `Answered Yes to “${q}”.` });
       }
       continue;
     }
@@ -339,10 +364,11 @@ export function keywordIncidents(answers: FastFieldAnswer[]): { category: string
 /**
  * The written parts of a report for Claude to read, one "Q: question A:
  * answer" line each — the question without the answer options typed into it,
- * Yes/No controls and switches as Yes, No or N/A. A question asking whether
- * something bad happened (police or fire called, damage…) answered No or N/A
- * is left out: it says nothing happened, and its wording alone was being read
- * as an incident. Photos, signatures, GPS and times are left out; long
+ * Yes/No controls and switches as Yes, No or N/A. Left out, as they say
+ * nothing happened and their wording alone was being read as an incident: a
+ * question asking whether something bad happened (police or fire called,
+ * damage…) answered No or N/A, and a routine check ("All Floors/Fire
+ * Doors/Windows Checked?") answered Yes or N/A. Photos, signatures, GPS and times are left out; long
  * answers are trimmed.
  */
 export function reportText(answers: FastFieldAnswer[], maxChars = 1500): string {
@@ -351,7 +377,9 @@ export function reportText(answers: FastFieldAnswer[], maxChars = 1500): string 
     const kind = answerKind(a.type);
     if (kind === "photo" || kind === "signature" || kind === "location" || kind === "date") continue;
     const yn = yesNoAnswer(a);
+    // Nothing to report: something bad that didn't happen, or a routine check done.
     if ((yn === "no" || yn === "na") && isIncidentQuestion(a.label)) continue;
+    if ((yn === "yes" || yn === "na") && isCheckQuestion(a.label)) continue;
     const v = yn === "yes" ? "Yes" : yn === "no" ? "No" : yn === "na" ? "N/A" : answerText(a.value);
     if (!v) continue;
     lines.push(`Q: ${questionText(a.label).slice(0, 120)} A: ${v.slice(0, 400)}`);
