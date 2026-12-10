@@ -38,9 +38,11 @@
  * nobody has checked. The officer is the one usually on the site's shifts
  * (mostly the company account), else the company account.
  *
- * The 9am check adds every such night whose shift is over, is 24 hours or
- * less and overlaps no shift at the site. The rest (not over yet, longer, in
- * the way of a shift) are listed on Admin → Daily check for a person.
+ * The 9am check adds every such night whose shift is over — and FastField has
+ * synced since it ended, so its last rounds are in (a night half imported
+ * would get too short a shift, and a second one later) — is 24 hours or less
+ * and overlaps no shift at the site. The rest (not over or not synced yet,
+ * longer, in the way of a shift) are listed on Admin → Daily check.
  * A person who records the shift by hand later replaces the one it added
  * (lib/autoAdd.ts replaceAutoAddedShift), so nothing is billed twice.
  */
@@ -342,6 +344,8 @@ export async function findMissingStaticShifts(opts: {
   if (!siteIds.length) return [];
 
   const recentFrom = new Date(now.getTime() - LEARN_DAYS * DAY_MS);
+  // When FastField last synced: every import stamps the forms it sees.
+  const lastSync = (await prisma.fastFieldForm.aggregate({ _max: { lastSeenAt: true } }))._max.lastSeenAt;
   const [sites, shifts, people] = await Promise.all([
     prisma.site.findMany({
       where: { id: { in: siteIds }, active: true },
@@ -417,7 +421,9 @@ export async function findMissingStaticShifts(opts: {
       const overlap = fitted ? null : spans.find((s) => s.start < p.end && s.end > p.start);
       const notAdded =
         p.end > now
-            ? "The shift isn't over yet — the next check adds it."
+          ? "The shift isn't over yet — the next check adds it."
+          : lastSync && lastSync.getTime() < p.end.getTime() + SLACK_MS
+            ? `FastField hasn't synced since the shift ended (last sync ${formatDateTime(lastSync)}), so its last rounds may not be in yet — the next check adds it.`
             : p.end.getTime() - p.start.getTime() > MAX_SHIFT_MS
               ? "Its rounds run for more than 24 hours — add the shifts by hand."
               : overlap

@@ -208,6 +208,20 @@ describe("keywordIncidents", () => {
     expect(keywordIncidents([text(q, "No, but the fire brigade came for a smoke alarm")]).length).toBeGreaterThan(0);
   });
 
+  it("a routine check answered Yes is never an incident, fire doors included; answered No it is", () => {
+    const q = "All Floors/Fire Doors/Windows Checked ? Yes/No";
+    expect(keywordIncidents([tri(q, 1)])).toEqual([]);
+    expect(keywordIncidents([text(q, "Yes")])).toEqual([]);
+    expect(keywordIncidents([tri(q, 0)])).toEqual([{ category: "Check not done", summary: "Answered No to “All Floors/Fire Doors/Windows Checked ?”." }]);
+    expect(keywordIncidents([tri("Site secure on leaving? Yes/No", 0)])[0]?.category).toBe("Insecure site");
+    expect(keywordIncidents([tri("Fire alarm tested? Yes/No", 1)])).toEqual([]);
+  });
+
+  it("doesn't take fire doors, exits or extinguishers in notes for a fire", () => {
+    expect(keywordIncidents([text("Notes", "Fire doors and fire exits checked, extinguishers in place")])).toEqual([]);
+    expect(keywordIncidents([text("Notes", "Small fire in the bin store, put out")]).map((f) => f.category)).toEqual(["Fire / water"]);
+  });
+
   it("still finds a written problem that isn't an answer to a question", () => {
     expect(keywordIncidents([text("Notes", "Not secure - side door")]).map((f) => f.category)).toEqual(["Insecure site"]);
   });
@@ -225,6 +239,8 @@ describe("reading a question with its answer", () => {
     expect(isIncidentQuestion("Fire Services/Police Called? Yes/No")).toBe(true);
     expect(isIncidentQuestion("Any damage? Yes/No")).toBe(true);
     expect(isIncidentQuestion("Site secure on leaving? Yes/No")).toBe(false);
+    expect(isIncidentQuestion("All Floors/Fire Doors/Windows Checked ? Yes/No")).toBe(false);
+    expect(isIncidentQuestion("Any damage done? Yes/No")).toBe(true);
   });
 
   it("reads Yes / No / N/A from the form's controls, switches and typed answers", () => {
@@ -260,6 +276,8 @@ describe("reportText", () => {
       { key: "b", label: "Any damage? Yes/No", type: "ThreeState", value: 2 },
       { key: "c", label: "Site secure on leaving? Yes/No", type: "ThreeState", value: 0 },
       { key: "d", label: "Intruders seen? Yes/No", type: "Switch", value: true },
+      { key: "e", label: "All Floors/Fire Doors/Windows Checked ? Yes/No", type: "ThreeState", value: 1 },
+      { key: "f", label: "Alarm set? Yes/No", type: "ThreeState", value: 1 },
     ]);
     expect(out).toBe("Q: Site secure on leaving? A: No\nQ: Intruders seen? A: Yes");
   });
