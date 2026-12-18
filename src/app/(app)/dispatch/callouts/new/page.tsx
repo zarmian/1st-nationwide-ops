@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { activeSiteChoices } from "@/lib/siteChoices";
 import { requireStaffPage } from "@/lib/authz";
 import { recordDispatcherCallout } from "../_actions";
 import { CalloutForm } from "../_components/CalloutForm";
@@ -33,16 +34,8 @@ export default async function NewCalloutPage({
 }) {
   const me = await requireStaffPage();
   const [sites, officers, partners, customerOnlyPartnerCount, allJobTypes, allJobSources] = await Promise.all([
-    prisma.site.findMany({
-      where: { active: true },
-      orderBy: { name: "asc" },
-      select: {
-        id: true,
-        name: true,
-        code: true,
-        postcodeFormatted: true,
-      },
-    }),
+    // With client and partner names, for the site search (lib/siteSearch.ts).
+    activeSiteChoices(),
     prisma.user.findMany({
       where: { active: true, role: "OFFICER" },
       orderBy: { name: "asc" },

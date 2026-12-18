@@ -6,6 +6,7 @@ import { useFormState, useFormStatus } from "react-dom";
 import type { NewJobState } from "../_actions";
 import { FormError } from "@/components/FormError";
 import { DuplicateWarning } from "@/components/DuplicateWarning";
+import { siteMatchesSearch } from "@/lib/siteSearch";
 
 type PickerOption = { id: string; code: string; label: string };
 
@@ -35,7 +36,14 @@ export function NewJobForm({
   defaultSiteId,
 }: {
   action: (state: NewJobState, fd: FormData) => Promise<NewJobState>;
-  sites: { id: string; name: string; code: string | null; postcodeFormatted: string }[];
+  sites: {
+    id: string;
+    name: string;
+    code: string | null;
+    postcodeFormatted: string;
+    customerName?: string | null;
+    partnerName?: string | null;
+  }[];
   officers: { id: string; name: string }[];
   partners: { id: string; name: string }[];
   jobTypes: PickerOption[];
@@ -56,12 +64,9 @@ export function NewJobForm({
   const [siteSearch, setSiteSearch] = useState("");
   const wantsAlarm = selectedType?.code === "ALARM_RESPONSE";
 
-  const filteredSites = siteSearch
-    ? sites.filter((s) =>
-        `${s.code ?? ""} ${s.name} ${s.postcodeFormatted}`
-          .toLowerCase()
-          .includes(siteSearch.toLowerCase()),
-      )
+  // Word by word, client and partner included: "Shurgard Harrow" (lib/siteSearch.ts).
+  const filteredSites = siteSearch.trim()
+    ? sites.filter((s) => siteMatchesSearch({ ...s, postcode: s.postcodeFormatted }, siteSearch))
     : sites.slice(0, 50);
 
   return (
@@ -124,7 +129,7 @@ export function NewJobForm({
             type="search"
             value={siteSearch}
             onChange={(e) => setSiteSearch(e.target.value)}
-            placeholder="Search by name, code, or postcode…"
+            placeholder="Search by name, code, postcode or client…"
             className="input mb-2"
             aria-label="Search sites"
           />

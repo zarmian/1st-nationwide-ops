@@ -308,9 +308,12 @@ export async function buildMcpServer(principal: McpPrincipal): Promise<McpServer
     {
       title: "Search sites",
       description:
-        "Find sites by name, code, postcode, address or customer name, and filter by customer, partner, region, service and active status. Returns address, services, risk level and DO NOT ENGAGE / health & safety flags.",
+        "Find sites by name, code, postcode, address, customer or partner name, and filter by customer, partner, region, service and active status. The query matches word by word in any order (\"Shurgard Harrow\" finds Shurgard's Harrow site). Returns address, services, risk level and DO NOT ENGAGE / health & safety flags.",
       input: {
-        query: z.string().optional().describe("Name, code, postcode, address or customer name"),
+        query: z
+          .string()
+          .optional()
+          .describe("Words to match, any order: name, code, postcode, address, customer or partner name"),
         customer: z.string().optional(),
         partner: z.string().optional(),
         region: z.string().optional().describe("Exact region name"),

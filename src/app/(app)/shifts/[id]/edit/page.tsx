@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { activeSiteChoices } from "@/lib/siteChoices";
 import { requireStaffPage } from "@/lib/authz";
 import { PageHeader } from "@/components/PageHeader";
 import { updateShift } from "../../_actions";
@@ -44,11 +45,8 @@ export default async function EditShiftPage({
         notes: true,
       },
     }),
-    prisma.site.findMany({
-      where: { active: true },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true, code: true, postcodeFormatted: true },
-    }),
+    // With client and partner names, for the site search (lib/siteSearch.ts).
+    activeSiteChoices(),
     prisma.user.findMany({
       where: { active: true, role: { in: ["OFFICER", "DISPATCHER"] } },
       orderBy: { name: "asc" },

@@ -8,6 +8,15 @@ import { logActivity } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { encryptString } from "@/lib/crypto";
 import { geocodePostcodes } from "@/lib/geocode";
+import { siteNamePrefix, withSiteNamePrefix } from "@/lib/siteNames";
+
+/** The name a site is saved with: its customer's name first where that
+ *  customer has one ("Shurgard Harrow" — lib/siteNames.ts). */
+async function savedSiteName(name: string, customerId: string | null | undefined): Promise<string> {
+  if (!customerId) return withSiteNamePrefix(name, null);
+  const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { name: true } });
+  return withSiteNamePrefix(name, customer?.name ?? null);
+}
 
 /**
  * Best-effort geocode of one postcode → { lat, lng }. Returns null on any
@@ -553,11 +562,12 @@ export async function createSite(
 
   // Geocode the postcode so the new site shows on the map straight away.
   const coords = await geocodeOne(d.postcode);
+  const name = await savedSiteName(d.name, d.customerId);
 
   const created = await prisma.site.create({
     data: {
       code: d.code || null,
-      name: d.name,
+      name,
       addressLine: d.addressLine,
       postcode: normalisePostcode(d.postcode),
       postcodeFormatted: formatPostcode(d.postcode),
@@ -633,12 +643,13 @@ export async function updateSite(
   const needsGeocode =
     postcodeChanged || before?.lat == null || before?.lng == null;
   const coords = needsGeocode ? await geocodeOne(d.postcode) : null;
+  const name = await savedSiteName(d.name, d.customerId);
 
   await prisma.site.update({
     where: { id },
     data: {
       code: d.code || null,
-      name: d.name,
+      name,
       addressLine: d.addressLine,
       postcode: normalisePostcode(d.postcode),
       postcodeFormatted: formatPostcode(d.postcode),
@@ -715,6 +726,23 @@ export async function bulkUpdateSites(input: {
     where: { id: { in: ids } },
     data,
   });
+
+  // Sites moved to a customer whose sites are named with it first
+  // ("Shurgard …") take its name in front.
+  if (customerId) {
+    const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { name: true } });
+    if (siteNamePrefix(customer?.name)) {
+      const sites = await prisma.site.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+      const renames = sites
+        .map((site) => ({ id: site.id, from: site.name, to: withSiteNamePrefix(site.name, customer!.name) }))
+        .filter((r) => r.to && r.to !== r.from);
+      if (renames.length) {
+        await prisma.$transaction(
+          renames.map((r) => prisma.site.update({ where: { id: r.id }, data: { name: r.to } })),
+        );
+      }
+    }
+  }
 
   revalidatePath("/sites");
   return { ok: true, count: res.count };

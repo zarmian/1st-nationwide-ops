@@ -96,6 +96,8 @@ Relations: `sites`, `jobs`, `contacts CustomerContact[]`, `formTemplates`, `rate
 
 - `prisma/schema.prisma` — models `Region`, `Customer`, `CustomerContact`, `Site`, `AccessInstruction`; the enums above.
 - `src/app/(app)/sites/page.tsx` — sites list: search/filter, KPI strip, map, paginated table (`PAGE_SIZE = 50`), CSV export link. `force-dynamic`.
+- `src/lib/siteNames.ts` — client name first ("Shurgard Harrow"): `withSiteNamePrefix`, `bareSiteName`, `siteNameVariants` (§9b).
+- `src/lib/siteSearch.ts` + `siteSearchWhere` in `src/lib/siteFilters.ts` — the word-by-word site search (§9c).
 - `src/app/(app)/sites/_actions.ts` — `createSite`, `updateSite`, `bulkUpdateSites`; the Zod schema and `syncRelations` transaction that fans a single form out to keys/schedules/access. **This is the heart of the module.**
 - `src/app/(app)/sites/_components/SiteForm.tsx` — the one big client form (basics, ownership, partner metadata, services, and service-gated sections for keys / lock-unlock / patrol / VPI / access). Serialises keys+schedules to hidden JSON inputs.
 - `src/app/(app)/sites/_components/SitesTable.tsx` — table + client-side multi-select + `BulkActionBar` (bulk assign customer/partner/region).
@@ -169,6 +171,18 @@ Matching rules & auto-tagging (`sitesImport.ts`):
 - Auto-partner by **code prefix**: `NEX*` → Nexus Security.
 - Unknown `type` → `COMMERCIAL` + warning; unknown services dropped + warning; a customer/partner name that doesn't resolve → left untagged + warning.
 
+### 9b. Client name first (`siteNames.ts`)
+Every site under the customer **Shurgard** is named with "Shurgard" first ("Shurgard Harrow"), so Shurgard's sites stand apart from other clients' sites in the same town (owner's request, Dec 2026). The `20261218120000_shurgard_site_names` migration renamed the existing 92 (each with a `renamed` ActivityLog line) and left alone any name already containing "Shurgard".
+- `withSiteNamePrefix(name, customerName)` is applied wherever a site is saved with its customer: `createSite`/`updateSite` (the form shows "Saved as “Shurgard …”" under the name while Shurgard is picked), `bulkUpdateSites` when the bulk customer is Shurgard, `runSitesImport` (the row's customer, else the site's own), `runNexusImport` (a Nexus site the office put under Shurgard keeps the prefix) and `addSiteFromKeyholdingJob`. A name with "Shurgard" further along ("Harrow (Shurgard)") gets it moved to the front.
+- Matching by name accepts the old spelling: the imports look a row up by `siteNameVariants(name)` ("Harrow" or "Shurgard Harrow" at that postcode), and `matchSite` (Telegram bot, FastField) takes the name without the prefix (`bareSiteName`) as an exact name, so "Harrow" still finds "Shurgard Harrow".
+- The rule lives in `SITE_NAME_PREFIXES` (customer name → prefix); adding another client there applies it to that client's future saves only — renaming its existing sites needs a migration like Shurgard's.
+
+### 9c. Site search, word by word (`siteSearch.ts`)
+Every site search box matches **word by word, in any order, part of a word counting**: each word must appear in the site's name, code, address, town, postcode, or its customer's or partner's name. So "Shurgard Harrow", "harrow shurgard" and "Shurgar Romford" find only Shurgard's site, "Nexus Harrow" only Nexus's.
+- Database side: `siteSearchWhere(q)` in `siteFilters.ts` (one `OR` per word, ANDed) — the Sites page, its CSV export, the Claude connector's `search_sites`, and the ⌘K palette (`api/search`, whose live jobs and shifts also match word by word on site, customer, partner and notes).
+- Browser side: `siteMatchesSearch(site, q)` — Dispatch's new-job and record-a-callout site pickers, the static-guarding / dog-handling shift forms (`components/SiteSearchSelect.tsx`, which keeps the chosen site listed whatever is typed), and the public `/submit` form (name and postcode only: that page is public, so no client names). Staff pages load their sites with `activeSiteChoices()` (`lib/siteChoices.ts`), which adds each site's customer and partner names.
+- Words are cut to 10; a search with no letters or digits matches everything on the Sites page and nothing in the palette.
+
 ### 10. Geocoding (`geocode.ts`)
 - `geocodePostcodes(codes)`: dedups + normalises, POSTs to `https://api.postcodes.io/postcodes` in batches of 100, returns a `Map` keyed by normalised postcode. All network/JSON errors are swallowed per-batch (`continue`). Unresolved postcodes are simply absent.
 - `geocodeSitesMissingCoords(prisma, {force?})`: selects sites with a postcode and (unless `force`) missing `lat`/`lng`, writes coords back one-by-one, returns `{scanned, geocoded, failed, failures[]}`. `GeocodePanel` exposes both "geocode missing" and "re-geocode all" (`regeocodeAllSites` = `force: true`).
@@ -180,7 +194,8 @@ GET, role-gated to ADMIN|DISPATCHER (`getServerSession`). Re-implements the list
 
 A rebuild must preserve:
 - **Site is never hard-deleted.** `active=false` is the only removal. Every list/map/export/geocode query assumes `active: true`.
-- **`code` is the primary identity** for imports/dedup and is unique; `name` is not unique. Import falls back to `name + postcode` when `code` is absent.
+- **`code` is the primary identity** for imports/dedup and is unique; `name` is not unique. Import falls back to `name + postcode` when `code` is absent (the name with or without its client prefix, §9b).
+- **Shurgard's site names start with "Shurgard"** (§9b) — keep `withSiteNamePrefix` on any new path that saves a site with a customer.
 - **Ownership is customer XOR partner by convention only.** Neither the DB, the Zod schema, `bulkUpdateSites`, nor `SiteForm` prevents setting both. The form copy says "not both"; `siteOwner()` resolves display precedence as **partner > customer** when both are set. A rebuild should decide whether to enforce this.
 - **Services drive everything.** The presence of a `ServiceTag` gates which form sections render *and* which relations `syncRelations` touches. Un-ticking a service does **not** uniformly clean up: patrol/VPI schedules are hard-deleted; lock/unlock is soft-deactivated; **keys and AccessInstruction are left intact/orphaned** (no `else` branch). This asymmetry is deliberate-ish but surprising.
 - **Patrol & VPI schedules are delete-and-recreated on every save** (`deleteMany` then `createMany`). Any FK'd data keyed on a `PatrolSchedule.id` will be broken by an edit — `PatrolVisit.patrolScheduleId` is nullable/`SetNull`-ish precisely because of this.

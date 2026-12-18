@@ -7,6 +7,7 @@ import { upload } from "@vercel/blob/client";
 import type { SiteFormState } from "../_actions";
 import { FormError } from "@/components/FormError";
 import { PatrolTimesEditor } from "./PatrolTimesEditor";
+import { siteNamePrefix, withSiteNamePrefix } from "@/lib/siteNames";
 
 const TIME_RE = /^\d{2}:\d{2}$/;
 
@@ -177,6 +178,11 @@ export function SiteForm({
   const fe = state.fieldErrors ?? {};
 
   const [services, setServices] = useState<string[]>(initial.services);
+  const [siteName, setSiteName] = useState(initial.name);
+  const [customerId, setCustomerId] = useState(initial.customerId ?? "");
+  // Shurgard's sites are saved with "Shurgard" in front (lib/siteNames.ts).
+  const customerName = customers.find((c) => c.id === customerId)?.name ?? null;
+  const savedName = siteNamePrefix(customerName) ? withSiteNamePrefix(siteName, customerName) : null;
   const [keySets, setKeySets] = useState<KeySetRow[]>(initial.keySets);
   const [lockDays, setLockDays] = useState<string[]>(initial.lockUnlock.days);
   const [unlockTime, setUnlockTime] = useState(
@@ -230,10 +236,17 @@ export function SiteForm({
             <input
               id="name"
               name="name"
-              defaultValue={initial.name}
+              value={siteName}
+              onChange={(e) => setSiteName(e.target.value)}
               className="input"
+              aria-describedby={savedName ? "name-saved-as" : undefined}
               required
             />
+            {savedName && savedName !== siteName.trim() ? (
+              <p id="name-saved-as" className="text-xs text-slate-500 mt-1">
+                Saved as “{savedName}”: {customerName} sites start with “{siteNamePrefix(customerName)}”.
+              </p>
+            ) : null}
             <FieldError messages={fe.name} />
           </div>
           <div>
@@ -345,7 +358,8 @@ export function SiteForm({
             <select
               id="customerId"
               name="customerId"
-              defaultValue={initial.customerId ?? ""}
+              value={customerId}
+              onChange={(e) => setCustomerId(e.target.value)}
               className="input"
             >
               <option value="">—</option>

@@ -85,7 +85,7 @@ All tools are annotated `readOnlyHint: true`, `destructiveHint: false` (so Claud
 | `list_activities` | Admin, Office | Activities log: `jobScheduledRange`/`visitScheduledRange`/`shiftScheduledRange`, job filters on `Job.customerId/partnerId`, visit/shift filters via the site, `STATUS_GROUPS`, `KIND_LABEL`. Up to 93 days; earliest first; exact totals by status. Each row has `fastfieldReports`, the number of FastField reports attached (a count only, no answers). |
 | `get_activity` | Admin, Office (money admin-only) | One job / patrol visit / shift by id, alarm id or partner reference (`LINK-…`, `J…`): times, people, notes, alarm + SLA, `proofVerdict` (GPS vs geofence). |
 | `list_alarms` | Admin, Office | `/alarms`: `AlarmEvent.priority`, received → on site, `summariseAlarmSla`; UK days on `receivedAt` (default last 7 days). |
-| `search_sites` | Admin, Office | `/sites` filters (`buildSiteWhereAnd`). |
+| `search_sites` | Admin, Office | `/sites` filters (`buildSiteWhereAnd`); the query matches word by word, client and partner names included (docs 03 §9c). |
 | `get_site` | Admin, Office | Site profile **without** `AccessInstruction`; schedules, key sets + holders, customer contacts, last 14 days + next 7 days of work. |
 | `find_keys` | Admin, Office | `/keys`: status, holder (`office` = held by 1NW), latest handover. Never selects `Key.notes`: codes get typed into them (alarm codes on CODE entries, padlock combinations). |
 | `list_officers` | Admin, Office | `/officers`: region, phone, on duty, last seen, SIA status (`statusFor`). |

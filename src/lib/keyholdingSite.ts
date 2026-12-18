@@ -9,6 +9,7 @@ import { logActivity } from "@/lib/audit";
 import { geocodePostcodes } from "@/lib/geocode";
 import { jobTypeToRateService } from "@/lib/billing";
 import { formatPostcode, normalisePostcode, parseAddress } from "@/lib/nexusImport";
+import { withSiteNamePrefix } from "@/lib/siteNames";
 
 export type KhProperty = {
   name: string;
@@ -64,7 +65,7 @@ export async function addSiteFromKeyholdingJob(
 ): Promise<SiteFromJobResult> {
   const job = await prisma.job.findUnique({
     where: { id: jobId },
-    select: { id: true, siteId: true, customerId: true, type: true, notes: true },
+    select: { id: true, siteId: true, customerId: true, type: true, notes: true, customer: { select: { name: true } } },
   });
   if (!job) return { ok: false, error: "Job not found." };
   if (job.siteId) return { ok: false, error: "This job already has a site." };
@@ -90,7 +91,8 @@ export async function addSiteFromKeyholdingJob(
   const service = jobTypeToRateService(job.type);
   const site = await prisma.site.create({
     data: {
-      name: p.name,
+      // A Shurgard property is saved as "Shurgard …" (lib/siteNames.ts).
+      name: withSiteNamePrefix(p.name, job.customer?.name ?? null),
       addressLine: p.addressLine,
       city: p.city,
       postcode: p.postcode,
