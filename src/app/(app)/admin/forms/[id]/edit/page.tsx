@@ -54,6 +54,7 @@ export default async function EditFormTemplatePage({
     options: f.options,
     helpText: f.helpText ?? null,
     meta: f.meta ?? null,
+    showIf: f.showIf ?? null,
   }));
 
   return (

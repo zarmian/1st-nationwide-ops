@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { conditionProblem, visibleKeys } from "@/lib/formConditions";
 
 export const FIELD_TYPES = [
   "text",
@@ -45,6 +46,14 @@ export const FieldDefSchema = z
     helpText: z.string().trim().max(500).optional().nullable(),
     defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional().nullable(),
     meta: FieldMetaSchema,
+    /** Show only when an earlier question has this answer (lib/formConditions.ts). */
+    showIf: z
+      .object({
+        key: z.string().trim().min(1).max(60),
+        is: z.string().trim().min(1).max(120),
+      })
+      .optional()
+      .nullable(),
   })
   .superRefine((f, ctx) => {
     if (f.type === "section") {
@@ -76,6 +85,14 @@ export const FieldsArraySchema = z
           code: z.ZodIssueCode.custom,
           path: [i, "options"],
           message: "Select fields need at least one option",
+        });
+      }
+      const problem = conditionProblem(fields, i);
+      if (problem) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, "showIf"],
+          message: `“${f.label}” — ${problem}`,
         });
       }
     }
@@ -215,6 +232,8 @@ function isBlobUrl(url: string): boolean {
 /**
  * Validate a submitted payload against a template's field definitions.
  * Returns either { ok: true, payload } with coerced values, or { ok: false, errors }.
+ * Questions hidden by their conditions (lib/formConditions.ts) aren't required
+ * and their answers aren't kept.
  */
 export function validatePayload(
   fields: FieldDef[],
@@ -224,9 +243,11 @@ export function validatePayload(
   | { ok: false; errors: Record<string, string> } {
   const out: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
+  const shown = visibleKeys(fields, payload);
 
   for (const f of fields) {
     if (f.type === "section") continue;
+    if (!shown.has(f.key)) continue;
 
     const v = payload[f.key];
     const isEmpty =

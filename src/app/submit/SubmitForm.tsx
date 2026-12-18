@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { FieldDef } from "@/lib/formTemplates";
+import { visibleKeys } from "@/lib/formConditions";
 import { SignaturePad } from "./_components/SignaturePad";
 import { PhotoGrid, type Photo } from "./_components/PhotoGrid";
 
@@ -160,7 +161,13 @@ export function SubmitForm({
           departedAt: departedAt ? new Date(departedAt).toISOString() : null,
           lat: coords?.lat ?? null,
           lng: coords?.lng ?? null,
-          payload: values,
+          // Only the questions showing: one hidden by an answer (a "Yes"
+          // follow-up after picking No) isn't sent.
+          payload: template
+            ? Object.fromEntries(
+                Object.entries(values).filter(([k]) => visibleKeys(template.fields, values).has(k)),
+              )
+            : values,
         }),
       });
       const j = await res.json().catch(() => null);
@@ -398,6 +405,9 @@ function TemplateBody({
       </div>
     );
   }
+  // Questions (and sections) shown only for some answers come and go as the
+  // officer answers (lib/formConditions.ts).
+  const shown = visibleKeys(template.fields, values);
 
   return (
     <div className="space-y-3 border-t border-slate-200 pt-4">
@@ -409,16 +419,18 @@ function TemplateBody({
           This template has no fields yet.
         </p>
       )}
-      {template.fields.map((f) => (
-        <FieldInput
-          key={f.key}
-          field={f}
-          value={values[f.key]}
-          onChange={(v) => setField(f.key, v)}
-          error={fieldErrors[f.key]}
-          siteId={siteId}
-        />
-      ))}
+      {template.fields
+        .filter((f) => shown.has(f.key))
+        .map((f) => (
+          <FieldInput
+            key={f.key}
+            field={f}
+            value={values[f.key]}
+            onChange={(v) => setField(f.key, v)}
+            error={fieldErrors[f.key]}
+            siteId={siteId}
+          />
+        ))}
     </div>
   );
 }

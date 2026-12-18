@@ -56,6 +56,7 @@ export default async function NewFormTemplatePage({
         options: f.options,
         helpText: f.helpText ?? null,
         meta: f.meta ?? null,
+        showIf: f.showIf ?? null,
       }))
     : [
         { key: "all_clear", label: "All clear?", type: "checkbox", required: false },

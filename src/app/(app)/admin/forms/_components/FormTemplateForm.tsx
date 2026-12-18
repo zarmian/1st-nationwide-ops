@@ -81,7 +81,15 @@ export function FormTemplateForm({
   }
 
   function updateField(i: number, patch: Partial<FieldRow>) {
-    setFields((rs) => rs.map((f, idx) => (idx === i ? { ...f, ...patch } : f)));
+    setFields((rs) => {
+      const old = rs[i];
+      const next = rs.map((f, idx) => (idx === i ? { ...f, ...patch } : f));
+      // A renamed question keeps the questions that depend on it.
+      if (old && patch.key !== undefined && patch.key !== old.key) {
+        return next.map((f) => (f.showIf?.key === old.key ? { ...f, showIf: { ...f.showIf, key: patch.key! } } : f));
+      }
+      return next;
+    });
   }
 
   function removeField(i: number) {
@@ -281,6 +289,7 @@ export function FormTemplateForm({
                 key={i}
                 field={f}
                 fieldIndex={i}
+                allFields={fields}
                 isFirst={i === 0}
                 isLast={i === fields.length - 1}
                 fieldErrors={fe}
