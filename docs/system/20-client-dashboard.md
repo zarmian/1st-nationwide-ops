@@ -55,7 +55,7 @@ Migration `20261023120000_client_dashboard_email_links`, additive. It also sets 
    - checks the domain is on an active customer's list;
    - refuses staff emails, another customer's users and blocked users;
    - allows at most 3 links per address per 15 minutes;
-   - stores the token's hash and emails the link (Resend, `lib/email.ts`). Without email configured it logs the link in development only.
+   - stores the token's hash and emails the link (`lib/email.ts`: the company mailbox, else Resend). Without email configured it logs the link in development only.
 
    The page always answers "Check your email", so it never reveals who may sign in.
 2. **Verify** (`/login/client/verify?token=…`): shows the address and a **Sign in** button. Opening the link doesn't use it up, so mail scanners that follow links can't spend it. Expired or used links show "This link has expired".
@@ -96,7 +96,7 @@ The **Preview their dashboard** button sets an httpOnly cookie with the customer
 
 ## Extension points & gotchas
 
-- **Email must be configured** (`RESEND_API_KEY`, `EMAIL_FROM` on a verified domain), or no link is sent. The server log says "Client sign-in link not sent: email isn't configured" — with no address in it.
+- **Email must be configured** (the company mailbox — `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` — or `RESEND_API_KEY` with `EMAIL_FROM` on a verified domain), or no link is sent. The server log says "Client sign-in link not sent: email isn't configured" — with no address in it.
 - **A domain is all-or-nothing**: anyone with a mailbox there can sign in. Block individuals on the admin card; remove the domain to turn sign-in off. Blocking takes effect on the person's next page.
 - **Another customer**: add their domains on their admin page. The dashboard works for any customer; the daily report uses the Shurgard format (callouts/lock-ups + static guarding).
 - **Adding something to the dashboard**: select explicit fields only, scope by the customer, and never pass a raw payload to the page — go through `clientReportBody`.

@@ -106,8 +106,8 @@ export function ReportDelivery({
 
       {!emailConfigured && (
         <div className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
-          Email isn’t switched on yet. Set <code>RESEND_API_KEY</code> in Vercel
-          and sends will start working — settings below are saved regardless.
+          Email isn’t switched on yet — Admin → Daily check shows how. Sends
+          start working once it is; the settings below are saved regardless.
         </div>
       )}
 
