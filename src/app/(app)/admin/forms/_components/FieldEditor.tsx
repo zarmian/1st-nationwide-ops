@@ -1,5 +1,7 @@
 "use client";
 
+import { conditionAnswers, conditionProblem, isControlType, type ShowIf } from "@/lib/formConditions";
+
 export const FIELD_TYPES = [
   { v: "text", label: "Short text" },
   { v: "textarea", label: "Long text" },
@@ -24,7 +26,89 @@ export type FieldRow = {
   options?: string[];
   helpText?: string | null;
   meta?: { maxCount?: number } | null;
+  /** Show only when an earlier question has this answer. */
+  showIf?: ShowIf | null;
 };
+
+/**
+ * "Show this question / section: Always | When “…” is … [answer]" — a
+ * condition on an earlier Yes/No/N/A, tick-box or drop-down question
+ * (lib/formConditions.ts). Says what's wrong when the condition no longer
+ * fits (the question moved, was removed or changed type).
+ */
+function ConditionPicker({
+  allFields,
+  index,
+  noun,
+  onChange,
+}: {
+  allFields: FieldRow[];
+  index: number;
+  noun: "question" | "section";
+  onChange: (showIf: ShowIf | null) => void;
+}) {
+  const value = allFields[index]?.showIf ?? null;
+  const earlier = allFields.slice(0, index).filter((f) => f.type !== "section" && isControlType(f.type));
+  const control = value ? allFields.find((f) => f.key === value.key && f.type !== "section") : undefined;
+  const answers = control ? conditionAnswers(control) : [];
+  const problem = conditionProblem(allFields, index);
+  const id = `field-${index}-showif`;
+  if (!earlier.length && !value) {
+    return (
+      <p className="text-xs text-slate-500">
+        Always shown. To show it only for some answers, put a Yes / No / N/A, tick-box or drop-down question above it.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <div className="grid sm:grid-cols-[auto_1fr_180px] gap-2 items-center">
+        <label className="text-sm text-slate-700" htmlFor={id}>
+          Show this {noun}
+        </label>
+        <select
+          id={id}
+          className="input"
+          value={value ? value.key : ""}
+          onChange={(e) => {
+            const key = e.target.value;
+            if (!key) return onChange(null);
+            const c = allFields.find((f) => f.key === key);
+            onChange({ key, is: c ? (conditionAnswers(c)[0]?.is ?? "") : "" });
+          }}
+        >
+          <option value="">Always</option>
+          {earlier.map((f) => (
+            <option key={f.key} value={f.key}>
+              When “{f.label || f.key}” is…
+            </option>
+          ))}
+          {value && !earlier.some((f) => f.key === value.key) && (
+            <option value={value.key}>When “{control?.label || value.key}” is… (not above it)</option>
+          )}
+        </select>
+        {value ? (
+          <select
+            aria-label="The answer that shows it"
+            className="input"
+            value={value.is}
+            onChange={(e) => onChange({ key: value.key, is: e.target.value })}
+          >
+            {answers.map((a) => (
+              <option key={a.is} value={a.is}>
+                {a.label}
+              </option>
+            ))}
+            {!answers.some((a) => a.is === value.is) && <option value={value.is}>{value.is}</option>}
+          </select>
+        ) : (
+          <span />
+        )}
+      </div>
+      {problem && <p className="text-xs text-red-600">{problem}</p>}
+    </div>
+  );
+}
 
 export function newField(index: number): FieldRow {
   return {
@@ -55,6 +139,7 @@ export function slugify(s: string): string {
 export function FieldEditor({
   field,
   fieldIndex,
+  allFields,
   isFirst,
   isLast,
   fieldErrors,
@@ -64,6 +149,8 @@ export function FieldEditor({
 }: {
   field: FieldRow;
   fieldIndex: number;
+  /** Every field on the form, for "Show this question when…". */
+  allFields: FieldRow[];
   isFirst: boolean;
   isLast: boolean;
   fieldErrors: Record<string, string[]>;
@@ -113,6 +200,17 @@ export function FieldEditor({
           >
             Remove
           </button>
+        </div>
+        <div className="mt-2">
+          <ConditionPicker
+            allFields={allFields}
+            index={fieldIndex}
+            noun="section"
+            onChange={(showIf) => onChange({ showIf })}
+          />
+          <p className="text-xs text-slate-500 mt-1">
+            A section shown only for some answers shows or hides every question under it, down to the next section.
+          </p>
         </div>
       </div>
     );
@@ -264,6 +362,13 @@ export function FieldEditor({
           </p>
         </div>
       )}
+
+      <ConditionPicker
+        allFields={allFields}
+        index={fieldIndex}
+        noun="question"
+        onChange={(showIf) => onChange({ showIf })}
+      />
 
       <div className="grid md:grid-cols-[1fr_auto] gap-2 items-end">
         <div>

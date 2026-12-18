@@ -30,6 +30,7 @@ export default async function EditBlueprintPage({
     options: f.options,
     helpText: f.helpText ?? null,
     meta: f.meta ?? null,
+    showIf: f.showIf ?? null,
   }));
 
   const action = updateBlueprint.bind(null, bp.id);
