@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -42,8 +43,28 @@ const Body = z.object({
   departedAt: z.string().datetime().nullable().optional(),
   lat: z.number().min(-90).max(90).nullable().optional(),
   lng: z.number().min(-180).max(180).nullable().optional(),
+  /** When the phone took that fix — while the report was filled in, which
+   *  may be well before it's sent (no signal on site). */
+  locatedAt: z.string().datetime().nullable().optional(),
+  /** The report form's reference for this report, the same on every try. */
+  clientRef: z
+    .string()
+    .min(8)
+    .max(64)
+    .regex(/^[A-Za-z0-9-]+$/)
+    .nullable()
+    .optional(),
   payload: z.record(z.any()).optional(),
 });
+
+/** When the phone's fix was taken, if believable — not ahead of now, not
+ *  over a week old — else now. */
+function fixTime(iso: string | null | undefined, now: Date): Date {
+  if (!iso) return now;
+  const age = now.getTime() - new Date(iso).getTime();
+  if (!Number.isFinite(age) || age < 0 || age > 7 * 24 * 3600_000) return now;
+  return new Date(iso);
+}
 
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
@@ -77,8 +98,17 @@ export async function POST(req: Request) {
   // the Telegram capture.
   const loc =
     data.lat != null && data.lng != null
-      ? { lat: data.lat, lng: data.lng, locatedAt: new Date() }
+      ? { lat: data.lat, lng: data.lng, locatedAt: fixTime(data.locatedAt, new Date()) }
       : null;
+
+  // Sent before, and only the reply was lost (the signal dropped): it's in.
+  if (data.clientRef) {
+    const before = await prisma.formSubmission.findUnique({
+      where: { clientRef: data.clientRef },
+      select: { id: true },
+    });
+    if (before) return NextResponse.json({ ok: true, id: before.id, already: true });
+  }
 
   const site = await prisma.site.findFirst({
     where: { id: data.siteId, active: true },
@@ -119,22 +149,36 @@ export async function POST(req: Request) {
     payload = result.payload;
   }
 
-  const submitted = await prisma.formSubmission.create({
-    data: {
-      form: data.form as any,
-      formTemplateId,
-      siteId: data.siteId,
-      jobId: data.jobId ?? null,
-      patrolVisitId: data.patrolVisitId ?? null,
-      shiftId: data.shiftId ?? null,
-      submittedByUserId: session ? (session.user.id) : null,
-      officerNameRaw: data.officerNameRaw,
-      arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
-      departedAt: data.departedAt ? new Date(data.departedAt) : null,
-      payload: payload as any,
-    },
-    select: { id: true },
-  });
+  let submitted: { id: string };
+  try {
+    submitted = await prisma.formSubmission.create({
+      data: {
+        clientRef: data.clientRef ?? null,
+        form: data.form as any,
+        formTemplateId,
+        siteId: data.siteId,
+        jobId: data.jobId ?? null,
+        patrolVisitId: data.patrolVisitId ?? null,
+        shiftId: data.shiftId ?? null,
+        submittedByUserId: session ? (session.user.id) : null,
+        officerNameRaw: data.officerNameRaw,
+        arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
+        departedAt: data.departedAt ? new Date(data.departedAt) : null,
+        payload: payload as any,
+      },
+      select: { id: true },
+    });
+  } catch (err) {
+    // The same report arriving twice at once: the first one is in.
+    if (data.clientRef && err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const first = await prisma.formSubmission.findUnique({
+        where: { clientRef: data.clientRef },
+        select: { id: true },
+      });
+      if (first) return NextResponse.json({ ok: true, id: first.id, already: true });
+    }
+    throw err;
+  }
 
   // Every report completes as soon as it's submitted — the owner removed the
   // review step (Dec 2026); patrols, VPIs, lock-ups and unlocks already did.

@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { upload } from "@vercel/blob/client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isPendingFile, newPendingId, type SignatureValue } from "../_lib/pendingFiles";
 
+/**
+ * A signature drawn on the phone. Saving keeps it on the phone, like the
+ * photos — it's sent when the officer presses Submit (_lib/sendPendingFiles.ts),
+ * so signing works without signal.
+ */
 export function SignaturePad({
   value,
   onChange,
-  siteId,
 }: {
-  value: string | null | undefined;
-  onChange: (url: string | null) => void;
-  siteId: string;
+  value: SignatureValue | undefined;
+  onChange: (v: SignatureValue) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
@@ -95,17 +98,9 @@ export function SignaturePad({
         canvas.toBlob((b) => resolve(b), "image/png"),
       );
       if (!blob) throw new Error("Could not capture signature");
-      const file = new File([blob], `signature-${Date.now()}.png`, {
-        type: "image/png",
-      });
-      const result = await upload(`uploads/signatures/${file.name}`, file, {
-        access: "public",
-        handleUploadUrl: "/api/blob/upload-token",
-        clientPayload: JSON.stringify({ siteId }),
-      });
-      onChange(result.url);
+      onChange({ pendingId: newPendingId(), blob, name: `signature-${Date.now()}.png` });
     } catch (err: any) {
-      setError(err?.message ?? "Could not upload signature");
+      setError(err?.message ?? "Could not save the signature");
     } finally {
       setBusy(false);
     }
@@ -114,11 +109,10 @@ export function SignaturePad({
   if (value) {
     return (
       <div className="card p-3 space-y-2">
-        <img
-          src={value}
-          alt="Signature"
-          className="max-h-32 mx-auto"
-        />
+        <SignatureImage value={value} />
+        {isPendingFile(value) && (
+          <p className="text-xs text-slate-500 text-center">Saved on this phone, sent when you press Submit.</p>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -163,4 +157,17 @@ export function SignaturePad({
       {error && <p className="text-xs text-red-600">{error}</p>}
     </div>
   );
+}
+
+/** The saved signature: its URL once sent, else a local preview of it. */
+function SignatureImage({ value }: { value: Exclude<SignatureValue, null> }) {
+  const pending = isPendingFile(value) ? value : null;
+  const local = useMemo(() => (pending ? URL.createObjectURL(pending.blob) : null), [pending]);
+  useEffect(() => () => {
+    if (local) URL.revokeObjectURL(local);
+  }, [local]);
+  const src = typeof value === "string" ? value : local;
+  if (!src) return null;
+  // eslint-disable-next-line @next/next/no-img-element -- a signature, maybe a local blob: preview
+  return <img src={src} alt="Signature" className="max-h-32 mx-auto" />;
 }

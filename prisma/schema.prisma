@@ -1220,6 +1220,10 @@ model FormSubmission {
   payload             Json            @default("{}")
 
   submittedAt         DateTime        @default(now())
+  /// The report form's own reference for this report, made on the phone and
+  /// sent with every try: a report sent again after the signal dropped
+  /// mid-reply is recognised, not saved twice.
+  clientRef           String?         @unique
 
   review              ReportReview?
   /// Set when this submission was imported from FastField.

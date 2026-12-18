@@ -1,11 +1,42 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FieldDef } from "@/lib/formTemplates";
 import { visibleKeys } from "@/lib/formConditions";
 import { siteMatchesSearch } from "@/lib/siteSearch";
 import { SignaturePad } from "./_components/SignaturePad";
-import { PhotoGrid, type Photo } from "./_components/PhotoGrid";
+import { PhotoGrid } from "./_components/PhotoGrid";
+import { countPending, newPendingId, withSent, type PhotoValue, type SignatureValue } from "./_lib/pendingFiles";
+import { sendPendingFiles } from "./_lib/sendPendingFiles";
+import { deleteDraft, draftKey, loadDraft, saveDraft } from "./_lib/draftStore";
+
+/** Said whenever sending fails for want of signal — nothing is lost. */
+const NO_SIGNAL =
+  "No signal, so the report couldn't be sent. It's saved on this phone with its photos — press Submit again when you have signal.";
+
+type Fix = { lat: number; lng: number; at: number };
+
+/** A best-effort GPS fix, bounded so a denied or slow prompt never blocks. */
+function currentFix(timeout = 8000): Promise<Fix | null> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, at: Date.now() }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout, maximumAge: 60000 },
+    );
+  });
+}
+
+const SAVED_AT = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 type Site = {
   id: string;
@@ -76,6 +107,22 @@ export function SubmitForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
+  // Sending the photos and signatures that waited on the phone ("2 of 5").
+  const [sending, setSending] = useState<{ n: number; total: number; percent: number } | null>(null);
+  // Where the phone was while the report was filled in — sent as the proof
+  // of presence, so a report sent later, away from the site (no signal
+  // there), still shows it was done on site.
+  const [fix, setFix] = useState<Fix | null>(null);
+  const fixAskedAt = useRef(0);
+  // The unsent report, kept on the phone (IndexedDB) until it's sent.
+  const draftId = draftKey({ jobId: prefilledJobId, visitId: prefilledVisitId, shiftId: prefilledShiftId });
+  const draftLoaded = useRef(false);
+  const [restored, setRestored] = useState<{ savedAt: number; waiting: number } | null>(null);
+  const [cannotKeep, setCannotKeep] = useState(false);
+  // This report's own reference, sent with every try: if the signal drops
+  // just after it reaches the office, sending again doesn't make a copy.
+  const [clientRef, setClientRef] = useState(() => newPendingId());
+  const [online, setOnline] = useState(true);
 
   // Warn before navigating away with unsaved input — a long report is easy
   // to lose to an accidental back-swipe.
@@ -98,11 +145,108 @@ export function SubmitForm({
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [fieldErrors]);
 
+  // Signal comes and goes on site: say so, so nobody waits on a spinner.
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+
+  // Bring back a report that wasn't sent (no signal, or the page closed).
+  useEffect(() => {
+    let cancelled = false;
+    loadDraft(draftId)
+      .then((d) => {
+        if (cancelled || !d) return;
+        if (!lockedFromJob) {
+          setSiteId(d.siteId);
+          setFormType(d.formType);
+        }
+        setName(d.name);
+        setArrivedAt(d.arrivedAt);
+        setDepartedAt(d.departedAt);
+        setValues(d.values ?? {});
+        setFix(d.fix ?? null);
+        if (d.clientRef) setClientRef(d.clientRef);
+        setDirty(true);
+        setRestored({ savedAt: d.savedAt, waiting: countPending(d.values ?? {}) });
+      })
+      .finally(() => {
+        draftLoaded.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftId, lockedFromJob]);
+
+  // Keep the report on the phone as it's filled in, photos included.
+  useEffect(() => {
+    if (!draftLoaded.current || !dirty || submitted) return;
+    const t = setTimeout(() => {
+      saveDraft(draftId, {
+        savedAt: Date.now(),
+        siteId,
+        formType,
+        name,
+        arrivedAt,
+        departedAt,
+        values,
+        fix,
+        clientRef,
+      }).then((ok) => setCannotKeep(!ok));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [draftId, dirty, submitted, siteId, formType, name, arrivedAt, departedAt, values, fix, clientRef]);
+
+  /** Note where the phone is: once when the report is first touched, and
+   *  again (at most once a minute) when photos are taken — they're taken
+   *  on site. */
+  const noteLocation = useCallback(
+    (refresh = false) => {
+      const now = Date.now();
+      if (fix && !refresh) return;
+      if (now - fixAskedAt.current < 60_000) return;
+      fixAskedAt.current = now;
+      currentFix(15000).then((f) => {
+        if (f) setFix(f);
+      });
+    },
+    [fix],
+  );
+
+  function startAgain() {
+    void deleteDraft(draftId);
+    setRestored(null);
+    if (!lockedFromJob) {
+      setSiteId(prefilledSiteId ?? "");
+      setFormType(mapJobTypeToForm(prefilledJobType) ?? "PATROL");
+    }
+    setName(officerName);
+    setArrivedAt(localNow());
+    setDepartedAt("");
+    setValues({});
+    setFix(null);
+    setClientRef(newPendingId());
+    setFieldErrors({});
+    setError(null);
+    setDirty(false);
+  }
+
   // Word by word, any order: "Shurgard Harrow", "harrow HA3" (lib/siteSearch.ts).
-  // Name and postcode only — this page is public, so no client names.
-  const filteredSites = siteSearch.trim()
-    ? sites.filter((s) => siteMatchesSearch({ name: s.name, postcode: s.postcode }, siteSearch))
-    : sites.slice(0, 20);
+  // Name and postcode only — this page is public, so no client names. The
+  // chosen site is always listed (say a report brought back from the phone).
+  const filteredSites = useMemo(() => {
+    const shown = siteSearch.trim()
+      ? sites.filter((s) => s.id === siteId || siteMatchesSearch({ name: s.name, postcode: s.postcode }, siteSearch))
+      : sites.slice(0, 20);
+    const chosen = siteId && !shown.some((s) => s.id === siteId) ? sites.find((s) => s.id === siteId) : null;
+    return chosen ? [chosen, ...shown] : shown;
+  }, [sites, siteSearch, siteId]);
 
   const template = useMemo(
     () => resolveTemplate(siteId, formType, sites, templates),
@@ -111,6 +255,7 @@ export function SubmitForm({
 
   function setField(key: string, v: unknown) {
     setDirty(true);
+    noteLocation();
     setValues((prev) => ({ ...prev, [key]: v }));
     if (fieldErrors[key]) {
       const next = { ...fieldErrors };
@@ -128,24 +273,39 @@ export function SubmitForm({
     setSubmitting(true);
     setError(null);
     setFieldErrors({});
-    // Best-effort location — bounded so a denied/slow prompt never blocks the
-    // submission. Attached to the activity so the report shows where it was.
-    const coords = await new Promise<{ lat: number; lng: number } | null>(
-      (resolve) => {
-        if (typeof navigator === "undefined" || !navigator.geolocation) {
-          resolve(null);
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          (pos) =>
-            resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          () => resolve(null),
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
-        );
-      },
-    );
+    // Only the questions showing: one hidden by an answer (a "Yes"
+    // follow-up after picking No) isn't sent.
+    const shown = template ? visibleKeys(template.fields, values) : null;
+    let answers = shown ? Object.fromEntries(Object.entries(values).filter(([k]) => shown.has(k))) : values;
+
+    // Photos and signatures waited on the phone (many sites have no
+    // signal) — send them now, one by one. Each one sent is kept, so if the
+    // signal drops part-way, pressing Submit again sends only the rest.
+    if (countPending(answers) > 0) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setError(NO_SIGNAL);
+        setSubmitting(false);
+        return;
+      }
+      try {
+        answers = await sendPendingFiles(answers, siteId, {
+          onProgress: (n, total, percent) => setSending({ n, total, percent }),
+          onSent: (k, pendingId, url) => setValues((prev) => withSent(prev, k, pendingId, url)),
+        });
+      } catch {
+        setError(NO_SIGNAL);
+        setSubmitting(false);
+        setSending(null);
+        return;
+      }
+      setSending(null);
+    }
+
+    // Where the report was filled in (taken on site), else where the phone is now.
+    const coords = fix ?? (await currentFix());
+    let res: Response;
     try {
-      const res = await fetch("/api/submissions", {
+      res = await fetch("/api/submissions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -160,20 +320,25 @@ export function SubmitForm({
           departedAt: departedAt ? new Date(departedAt).toISOString() : null,
           lat: coords?.lat ?? null,
           lng: coords?.lng ?? null,
-          // Only the questions showing: one hidden by an answer (a "Yes"
-          // follow-up after picking No) isn't sent.
-          payload: template
-            ? Object.fromEntries(
-                Object.entries(values).filter(([k]) => visibleKeys(template.fields, values).has(k)),
-              )
-            : values,
+          locatedAt: coords ? new Date(coords.at).toISOString() : null,
+          clientRef,
+          payload: answers,
         }),
       });
+    } catch {
+      // The request never reached us — no signal. Everything stays saved.
+      setError(NO_SIGNAL);
+      setSubmitting(false);
+      return;
+    }
+    try {
       const j = await res.json().catch(() => null);
       if (!res.ok) {
         if (j?.fieldErrors) setFieldErrors(j.fieldErrors);
         throw new Error(j?.error ?? "Could not save the report");
       }
+      void deleteDraft(draftId);
+      setRestored(null);
       setSubmitted(true);
     } catch (err: any) {
       setError(err.message ?? "Something went wrong");
@@ -192,8 +357,8 @@ export function SubmitForm({
           Report submitted
         </h2>
         <p className="text-sm text-slate-600 mt-1">
-          Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Our admin will review and
-          send the client copy.
+          Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Your report has been sent to
+          the office.
         </p>
         <button
           onClick={() => {
@@ -202,6 +367,9 @@ export function SubmitForm({
             setValues({});
             setArrivedAt(localNow());
             setDepartedAt("");
+            setFix(null);
+            setClientRef(newPendingId());
+            setDirty(false);
           }}
           className="btn-primary mt-5"
         >
@@ -220,6 +388,29 @@ export function SubmitForm({
 
   return (
     <form className="card p-6 space-y-4" onSubmit={onSubmit}>
+      {restored && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center gap-x-3 gap-y-2"
+        >
+          <span className="flex-1 min-w-[12rem]">
+            Your unsent report from {SAVED_AT.format(new Date(restored.savedAt))} is back
+            {restored.waiting > 0
+              ? `, with ${restored.waiting} photo${restored.waiting === 1 ? "" : "s"} waiting to send`
+              : ""}
+            . Carry on, or start again.
+          </span>
+          <button type="button" onClick={startAgain} className="btn-secondary text-sm">
+            Start again
+          </button>
+        </div>
+      )}
+      {!online && (
+        <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          No signal right now. Carry on: the report and photos are saved on this phone, and you can send
+          them once you have signal.
+        </div>
+      )}
       {lockedFromJob ? (
         <div className="rounded-xl border border-brand-blue/40 bg-brand-blue-light/40 p-3 text-sm">
           <div className="text-xs uppercase tracking-wider text-brand-blue-dark mb-1">
@@ -357,7 +548,7 @@ export function SubmitForm({
           values={values}
           setField={setField}
           fieldErrors={fieldErrors}
-          siteId={siteId}
+          onPhotosAdded={() => noteLocation(true)}
         />
       )}
 
@@ -376,8 +567,17 @@ export function SubmitForm({
         disabled={submitting}
         aria-busy={submitting}
       >
-        {submitting ? "Submitting…" : "Submit report"}
+        {sending
+          ? `Sending photo ${sending.n} of ${sending.total}${sending.percent > 0 ? ` (${sending.percent}%)` : ""}…`
+          : submitting
+            ? "Sending report…"
+            : "Submit report"}
       </button>
+      {cannotKeep && (
+        <p className="text-xs text-amber-700">
+          This browser won&apos;t save the report on the phone — keep this page open until it&apos;s sent.
+        </p>
+      )}
     </form>
   );
 }
@@ -387,13 +587,13 @@ function TemplateBody({
   values,
   setField,
   fieldErrors,
-  siteId,
+  onPhotosAdded,
 }: {
   template: SubmitTemplate | null;
   values: Record<string, unknown>;
   setField: (k: string, v: unknown) => void;
   fieldErrors: Record<string, string>;
-  siteId: string;
+  onPhotosAdded: () => void;
 }) {
   if (!template) {
     return (
@@ -427,7 +627,7 @@ function TemplateBody({
             value={values[f.key]}
             onChange={(v) => setField(f.key, v)}
             error={fieldErrors[f.key]}
-            siteId={siteId}
+            onPhotosAdded={onPhotosAdded}
           />
         ))}
     </div>
@@ -439,13 +639,13 @@ function FieldInput({
   value,
   onChange,
   error,
-  siteId,
+  onPhotosAdded,
 }: {
   field: FieldDef;
   value: unknown;
   onChange: (v: unknown) => void;
   error?: string;
-  siteId: string;
+  onPhotosAdded: () => void;
 }) {
   const id = `f_${field.key}`;
   const labelEl = (
@@ -671,16 +871,15 @@ function FieldInput({
         <div>
           {labelEl}
           <SignaturePad
-            value={(value as string | null) ?? null}
-            onChange={(url) => onChange(url)}
-            siteId={siteId}
+            value={(value as SignatureValue | undefined) ?? null}
+            onChange={(v) => onChange(v)}
           />
           {helpEl}
           {errorEl}
         </div>
       );
     case "multiphoto": {
-      const photos = (Array.isArray(value) ? value : []) as Photo[];
+      const photos = (Array.isArray(value) ? value : []) as PhotoValue[];
       const max = field.meta?.maxCount ?? 5;
       return (
         <div>
@@ -688,8 +887,8 @@ function FieldInput({
           <PhotoGrid
             value={photos}
             onChange={(next) => onChange(next)}
-            siteId={siteId}
             maxCount={max}
+            onAdded={onPhotosAdded}
           />
           {helpEl}
           {errorEl}

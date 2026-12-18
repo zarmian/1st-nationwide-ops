@@ -170,6 +170,7 @@ Same pattern for the `JobSource` enum (`code JobSource`, `label`, `sortOrder`, `
 An officer's completed activity form (the `/submit` payload).
 - `form SubmissionForm`, `formTemplateId?` (SetNull), links `siteId?`/`jobId?`/`patrolVisitId?`/`shiftId?` (all SetNull).
 - `submittedByUserId?`, `officerNameRaw`, `arrivedAt?`, `departedAt?`, `payload Json`, `submittedAt`.
+- `clientRef String? @unique` — the report form's own reference, the same on every try, so a report sent again after the signal dropped mid-reply isn't saved twice (docs 07 §A2).
 - 1:1 `review` (`ReportReview`). Indexes on `[siteId, submittedAt]`, job, submitter, form, template, visit, shift.
 
 #### FormTemplate
