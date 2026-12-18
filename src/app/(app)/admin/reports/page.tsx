@@ -64,10 +64,15 @@ export default async function AdminReportsPage() {
       <PageHeader
         title="Review queue"
         subtitle={
-          <>
-            {queue.length} submission{queue.length === 1 ? "" : "s"} awaiting
-            review before client send
-          </>
+          queue.length ? (
+            <>
+              {queue.length} older report{queue.length === 1 ? "" : "s"} still here — approve or reject{" "}
+              {queue.length === 1 ? "it" : "them"} below. New reports no longer wait for review: they complete as
+              soon as the officer submits them.
+            </>
+          ) : (
+            <>Nothing waiting. Officer reports complete as soon as they&rsquo;re submitted.</>
+          )
         }
       />
 
