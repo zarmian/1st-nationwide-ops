@@ -7,12 +7,15 @@ import { FormError } from "@/components/FormError";
 import { DuplicateWarning } from "@/components/DuplicateWarning";
 import { formatUkDateTimeLocal } from "@/lib/dates";
 import type { CalloutState } from "../_actions";
+import { siteMatchesSearch } from "@/lib/siteSearch";
 
 type SiteOption = {
   id: string;
   name: string;
   code: string | null;
   postcodeFormatted: string;
+  customerName?: string | null;
+  partnerName?: string | null;
 };
 
 type PickerOption = {
@@ -73,12 +76,9 @@ export function CalloutForm({
     };
   }, []);
 
-  const filteredSites = siteSearch
-    ? sites.filter((s) =>
-        `${s.code ?? ""} ${s.name} ${s.postcodeFormatted}`
-          .toLowerCase()
-          .includes(siteSearch.toLowerCase()),
-      )
+  // Word by word, client and partner included: "Shurgard Harrow" (lib/siteSearch.ts).
+  const filteredSites = siteSearch.trim()
+    ? sites.filter((s) => siteMatchesSearch({ ...s, postcode: s.postcodeFormatted }, siteSearch))
     : sites.slice(0, 50);
 
   return (
@@ -147,7 +147,7 @@ export function CalloutForm({
           </label>
           <input
             type="search"
-            placeholder="Search code, name, or postcode…"
+            placeholder="Search code, name, postcode or client…"
             value={siteSearch}
             onChange={(e) => setSiteSearch(e.target.value)}
             className="input mb-2"

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FieldDef } from "@/lib/formTemplates";
 import { visibleKeys } from "@/lib/formConditions";
+import { siteMatchesSearch } from "@/lib/siteSearch";
 import { SignaturePad } from "./_components/SignaturePad";
 import { PhotoGrid, type Photo } from "./_components/PhotoGrid";
 
@@ -97,12 +98,10 @@ export function SubmitForm({
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [fieldErrors]);
 
-  const filteredSites = siteSearch
-    ? sites.filter(
-        (s) =>
-          s.name.toLowerCase().includes(siteSearch.toLowerCase()) ||
-          (s.postcode ?? "").toLowerCase().includes(siteSearch.toLowerCase()),
-      )
+  // Word by word, any order: "Shurgard Harrow", "harrow HA3" (lib/siteSearch.ts).
+  // Name and postcode only — this page is public, so no client names.
+  const filteredSites = siteSearch.trim()
+    ? sites.filter((s) => siteMatchesSearch({ name: s.name, postcode: s.postcode }, siteSearch))
     : sites.slice(0, 20);
 
   const template = useMemo(

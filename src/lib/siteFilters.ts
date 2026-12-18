@@ -3,6 +3,7 @@
  * /api/sites/export route so the exported set always matches what's on screen.
  */
 import type { Prisma } from "@prisma/client";
+import { searchWords } from "@/lib/siteSearch";
 
 /** Sentinel value meaning "this relation is unset" (no region / owner). */
 export const NONE_VALUE = "__none__";
@@ -17,23 +18,33 @@ export type SiteFilterParams = {
   status?: string; // "active" (default) | "inactive" | "all"
 };
 
+/**
+ * The search box, word by word (lib/siteSearch.ts): each word must appear in
+ * the site's name, code, address, town or postcode, or its customer's or
+ * partner's name — so "Shurgard Harrow" and "Shurgar Romford" find only
+ * Shurgard's site. One condition per word, to AND with the other filters.
+ */
+export function siteSearchWhere(q: string): Prisma.SiteWhereInput[] {
+  return searchWords(q).map((w) => ({
+    OR: [
+      { name: { contains: w, mode: "insensitive" } },
+      { code: { contains: w, mode: "insensitive" } },
+      { addressLine: { contains: w, mode: "insensitive" } },
+      { city: { contains: w, mode: "insensitive" } },
+      // Postcodes are stored without spaces; a word never has one.
+      { postcode: { contains: w, mode: "insensitive" } },
+      { customer: { name: { contains: w, mode: "insensitive" } } },
+      { partner: { name: { contains: w, mode: "insensitive" } } },
+    ],
+  }));
+}
+
 export function buildSiteWhereAnd(
   p: SiteFilterParams,
 ): Prisma.SiteWhereInput[] {
   const and: Prisma.SiteWhereInput[] = [];
 
-  if (p.q) {
-    const q = p.q;
-    and.push({
-      OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { addressLine: { contains: q, mode: "insensitive" } },
-        { postcode: { contains: q.replace(/\s+/g, ""), mode: "insensitive" } },
-        { code: { contains: q, mode: "insensitive" } },
-        { customer: { name: { contains: q, mode: "insensitive" } } },
-      ],
-    });
-  }
+  if (p.q) and.push(...siteSearchWhere(p.q));
 
   if (p.region) {
     and.push(

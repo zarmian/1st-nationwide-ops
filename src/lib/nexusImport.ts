@@ -5,6 +5,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { Prisma } from "@prisma/client";
+import { siteNameVariants, withSiteNamePrefix } from "./siteNames";
 
 export const NEXUS_PARTNER_NAME = "Nexus Security";
 
@@ -256,7 +257,7 @@ export async function previewNexusImport(
   let updateBySecondary = 0;
   for (const r of remaining) {
     const hit = await prisma.site.findFirst({
-      where: { postcode: r.data.postcode, name: r.data.name },
+      where: { postcode: r.data.postcode, name: { in: siteNameVariants(r.data.name) } },
       select: { id: true },
     });
     if (hit) updateBySecondary++;
@@ -314,14 +315,15 @@ export async function runNexusImport(
   let ratesWritten = 0;
 
   for (const r of toImport) {
+    const siteSelect = { id: true, customer: { select: { name: true } } } as const;
     let existing = await prisma.site.findFirst({
       where: { partnerReference: r.reference },
-      select: { id: true },
+      select: siteSelect,
     });
     if (!existing) {
       existing = await prisma.site.findFirst({
-        where: { postcode: r.data.postcode, name: r.data.name },
-        select: { id: true },
+        where: { postcode: r.data.postcode, name: { in: siteNameVariants(r.data.name) } },
+        select: siteSelect,
       });
     }
 
@@ -331,6 +333,9 @@ export async function runNexusImport(
         where: { id: existing.id },
         data: {
           ...r.data,
+          // A site the office put under Shurgard keeps "Shurgard" in front
+          // of Nexus's name for it (lib/siteNames.ts).
+          name: withSiteNamePrefix(r.data.name, existing.customer?.name ?? null),
           partnerId: partner.id,
           partnerReference: r.reference,
         },

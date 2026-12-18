@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import type { ShiftFormState } from "../_actions";
 import { FormError } from "@/components/FormError";
+import { SiteSearchSelect, type SiteChoice } from "@/components/SiteSearchSelect";
 
 const TYPES = [
   { v: "STATIC_GUARDING", label: "Static guarding" },
@@ -33,7 +34,7 @@ export function NewShiftForm({
   lockedType,
 }: {
   action: (s: ShiftFormState, fd: FormData) => Promise<ShiftFormState>;
-  sites: { id: string; name: string; code: string | null; postcodeFormatted: string }[];
+  sites: SiteChoice[];
   officers: { id: string; name: string }[];
   /** When provided, the own-officer / partner handler toggle is shown
    *  (creation flow). Omitted on the edit form, which keeps the original
@@ -62,21 +63,7 @@ export function NewShiftForm({
           <label className="label" htmlFor="siteId">
             Site <span className="text-red-500">*</span>
           </label>
-          <select
-            id="siteId"
-            name="siteId"
-            className="input"
-            required
-            defaultValue={initial?.siteId ?? ""}
-          >
-            <option value="">— pick a site —</option>
-            {sites.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.code ? `${s.code} · ` : ""}
-                {s.name} · {s.postcodeFormatted}
-              </option>
-            ))}
-          </select>
+          <SiteSearchSelect id="siteId" name="siteId" sites={sites} defaultValue={initial?.siteId ?? ""} required />
           {fe.siteId && (
             <p className="text-xs text-red-600 mt-1">{fe.siteId.join(", ")}</p>
           )}

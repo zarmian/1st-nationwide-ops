@@ -16,6 +16,7 @@ import {
   formatPostcode,
 } from "./nexusImport";
 import { geocodeSitesMissingCoords } from "./geocode";
+import { siteNameVariants, withSiteNamePrefix } from "./siteNames";
 
 const SITE_TYPES = new Set<SiteType>([
   "COMMERCIAL",
@@ -320,8 +321,9 @@ export async function previewSitesImport(
     if (r.code && existingByCode.has(r.code)) {
       action = "UPDATE";
     } else if (!r.code) {
+      // "Harrow" in the sheet is the site now called "Shurgard Harrow".
       const hit = await prisma.site.findFirst({
-        where: { name: r.name, postcode: r.postcode },
+        where: { name: { in: siteNameVariants(r.name) }, postcode: r.postcode },
         select: { id: true },
       });
       if (hit) action = "UPDATE";
@@ -334,7 +336,7 @@ export async function previewSitesImport(
         rowIndex: r.rowIndex,
         action,
         code: r.code,
-        name: r.name,
+        name: withSiteNamePrefix(r.name, resolvedCustomer),
         postcodeFormatted: r.postcodeFormatted,
         region: r.regionName,
         customer: resolvedCustomer,
@@ -419,20 +421,20 @@ export async function runSitesImport(
       active: true,
     };
 
-    let existingId: string | null = null;
-    if (r.code) {
-      const hit = await prisma.site.findUnique({
-        where: { code: r.code },
-        select: { id: true },
-      });
-      existingId = hit?.id ?? null;
-    } else {
-      const hit = await prisma.site.findFirst({
-        where: { name: r.name, postcode: r.postcode },
-        select: { id: true },
-      });
-      existingId = hit?.id ?? null;
-    }
+    const existing = r.code
+      ? await prisma.site.findUnique({
+          where: { code: r.code },
+          select: { id: true, customer: { select: { name: true } } },
+        })
+      : await prisma.site.findFirst({
+          // "Harrow" in the sheet is the site now called "Shurgard Harrow".
+          where: { name: { in: siteNameVariants(r.name) }, postcode: r.postcode },
+          select: { id: true, customer: { select: { name: true } } },
+        });
+    const existingId = existing?.id ?? null;
+    // Shurgard's sites keep "Shurgard" in front (lib/siteNames.ts): the
+    // row's customer decides, else the customer the site already has.
+    data.name = withSiteNamePrefix(r.name, customerId ? r.customerName : existing?.customer?.name ?? null);
 
     if (existingId) {
       await prisma.site.update({ where: { id: existingId }, data });

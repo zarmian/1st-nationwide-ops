@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSessionUser } from "@/lib/authz";
+import { siteSearchWhere } from "@/lib/siteFilters";
+import { searchWords } from "@/lib/siteSearch";
 
 /**
  * GET /api/search?q=foo
@@ -35,14 +37,19 @@ export async function GET(req: Request) {
     return NextResponse.json({ sites: [], officers: [], jobs: [], shifts: [] });
   }
 
+  // Word by word, like the Sites page (lib/siteSearch.ts): "Shurgard
+  // Harrow" or "Shurgar Romford" finds only Shurgard's site.
+  const words = searchWords(q);
+  if (words.length === 0) {
+    return NextResponse.json({ sites: [], officers: [], jobs: [], shifts: [] });
+  }
+
   // Sites — most useful single hit.
   const sites = await prisma.site.findMany({
     where: {
       active: true,
       OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { code: { contains: q, mode: "insensitive" } },
-        { postcode: { contains: q.replace(/\s/g, ""), mode: "insensitive" } },
+        { AND: siteSearchWhere(q) },
         { partnerReference: { contains: q, mode: "insensitive" } },
       ],
     },
@@ -83,12 +90,14 @@ export async function GET(req: Request) {
           status: {
             in: ["OPEN", "ASSIGNED", "IN_PROGRESS", "SUBMITTED", "REVIEW_PENDING"],
           },
-          OR: [
-            { site: { name: { contains: q, mode: "insensitive" } } },
-            { customer: { name: { contains: q, mode: "insensitive" } } },
-            { partner: { name: { contains: q, mode: "insensitive" } } },
-            { notes: { contains: q, mode: "insensitive" } },
-          ],
+          AND: words.map((w) => ({
+            OR: [
+              { site: { name: { contains: w, mode: "insensitive" as const } } },
+              { customer: { name: { contains: w, mode: "insensitive" as const } } },
+              { partner: { name: { contains: w, mode: "insensitive" as const } } },
+              { notes: { contains: w, mode: "insensitive" as const } },
+            ],
+          })),
         },
         orderBy: { createdAt: "desc" },
         take: MAX_PER_KIND,
@@ -107,7 +116,14 @@ export async function GET(req: Request) {
     ? await prisma.shift.findMany({
         where: {
           status: { in: ["PENDING", "IN_PROGRESS"] },
-          site: { name: { contains: q, mode: "insensitive" } },
+          AND: words.map((w) => ({
+            site: {
+              OR: [
+                { name: { contains: w, mode: "insensitive" as const } },
+                { customer: { name: { contains: w, mode: "insensitive" as const } } },
+              ],
+            },
+          })),
         },
         orderBy: { scheduledStartsAt: "asc" },
         take: MAX_PER_KIND,

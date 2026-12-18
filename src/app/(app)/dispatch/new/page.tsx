@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { prisma } from "@/lib/db";
+import { activeSiteChoices } from "@/lib/siteChoices";
 import { requireStaffPage } from "@/lib/authz";
 import { createJob } from "../_actions";
 import { recordDispatcherCallout } from "../callouts/_actions";
@@ -89,11 +90,8 @@ export default async function NewJobPage({
     allJobTypes,
     allJobSources,
   ] = await Promise.all([
-    prisma.site.findMany({
-      where: { active: true },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true, code: true, postcodeFormatted: true },
-    }),
+    // With client and partner names, for the site search (lib/siteSearch.ts).
+    activeSiteChoices(),
     prisma.user.findMany({
       // Officers only — activities are never assigned to office staff.
       where: { active: true, role: "OFFICER" },

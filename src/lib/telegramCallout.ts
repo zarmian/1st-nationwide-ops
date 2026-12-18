@@ -15,6 +15,7 @@
  */
 import { formatDateTime, parseUkDateTimeLocal } from "@/lib/dates";
 import { extractWithTools, type JsonSchema, type ToolDef } from "@/lib/anthropic";
+import { bareSiteName } from "@/lib/siteNames";
 import {
   BOT_CALLOUT_SOURCES,
   BOT_CALLOUT_TYPES,
@@ -150,7 +151,8 @@ export function matchSite(query: string, sites: SiteCandidate[]): SiteMatch {
 
   const exactCode = sites.filter((s) => s.code && norm(s.code) === q);
   if (exactCode.length === 1) return { kind: "one", site: exactCode[0] };
-  const exactName = sites.filter((s) => norm(s.name) === q);
+  // "Harrow" is still the exact name of "Shurgard Harrow" (lib/siteNames.ts).
+  const exactName = sites.filter((s) => norm(s.name) === q || norm(bareSiteName(s.name) ?? "") === q);
   if (exactName.length === 1) return { kind: "one", site: exactName[0] };
 
   const tokens = q.split(" ").filter(Boolean);

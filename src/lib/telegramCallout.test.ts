@@ -97,6 +97,18 @@ describe("matchSite", () => {
     if (m.kind === "many") expect(m.sites).toHaveLength(2);
   });
 
+  it("takes the town alone as a client site's exact name (Shurgard Harrow)", () => {
+    const sites = [
+      { id: "h1", name: "Shurgard Harrow", code: "SH-53", postcode: "HA3 6NY" },
+      { id: "h2", name: "Harrow Weald Depot", code: null, postcode: "HA3 5AA" },
+      { id: "b1", name: "Shurgard Bow", code: "SH-35", postcode: "E3 3PA" },
+      { id: "b2", name: "Rainbow Works", code: null, postcode: "E3 1AA" },
+    ];
+    expect(matchSite("Harrow", sites)).toMatchObject({ kind: "one", site: { id: "h1" } });
+    expect(matchSite("bow", sites)).toMatchObject({ kind: "one", site: { id: "b1" } });
+    expect(matchSite("shurgar harrow", sites)).toMatchObject({ kind: "one", site: { id: "h1" } });
+  });
+
   it("returns none for an unknown site", () => {
     expect(matchSite("Wembley", SITES).kind).toBe("none");
   });
