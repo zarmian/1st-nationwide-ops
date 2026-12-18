@@ -191,7 +191,7 @@ export async function requestClientLink(rawEmail: string): Promise<void> {
       // Local development only — there's no email service to send it.
       console.log(`[client sign-in] email not configured; link: ${link}`);
     } else {
-      console.error("Client sign-in link not sent: email isn't configured (RESEND_API_KEY).");
+      console.error("Client sign-in link not sent: email isn't set up.");
     }
     return;
   }

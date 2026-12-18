@@ -83,7 +83,7 @@ Activities link to their invoice via `Job/PatrolVisit/Shift.invoiceId`; recurrin
 | `src/lib/receivables.ts` | `loadReceivables` + `ageBucket` (unit-tested) — outstanding invoices aged current / 1–30 / 31–60 / 61–90 / 90+. |
 | `src/lib/vatReturn.ts` | `loadVatReturn` (output VAT by invoice/tax-point date → Box 1 + Box 6, by-rate split) + `calendarQuarter`/`recentQuarters` (unit-tested). |
 | `src/lib/accountingExport.ts` | Sales + payments CSV — pure row formatters (unit-tested) + loaders. |
-| `src/lib/email.ts` | Resend wrapper (`isEmailConfigured`/`sendEmail`) — no-op until `RESEND_API_KEY` is set, mirroring `sms.ts`. |
+| `src/lib/email.ts` | Email (`isEmailConfigured`/`sendEmail`): through the company's mailbox (SMTP) when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` are set, else Resend (`RESEND_API_KEY`) — no-op until one is, mirroring `sms.ts`. |
 | `src/lib/costs.ts` | `loadCosts` (period ledger + by-category) + `loadInputVat` (Box 4/7 for the VAT return). |
 | `src/lib/reminders.ts` | Dunning: `REMINDER_STAGES`, `stageForDaysOverdue` (unit-tested), `computeDueReminders`, `sendDueReminders` (cron), `sendManualReminder`. |
 | `src/lib/creditNotes.ts` | `createCreditNote`/`voidCreditNote` + PDF data loader. |

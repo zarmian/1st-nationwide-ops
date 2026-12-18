@@ -215,7 +215,7 @@ export async function sendCustomerStatementEmail(
   if (!isEmailConfigured()) {
     return {
       ok: false,
-      error: "Email isn't set up yet. Add RESEND_API_KEY to send statements.",
+      error: "Email isn't set up yet — see Admin → Daily check for how to switch it on.",
     };
   }
   const data = await loadCustomerStatement(customerId, from, to);

@@ -61,4 +61,4 @@ Indexes on `[officerId]` and `[expiresOn]`. Migration: `prisma/migrations/202608
 - **The 30-day warning window is a constant** (`warnDays` default in `compliance.ts`); per-contract windows would be a small extension.
 - **DBS has no expiry model** — only a "last checked" date, shown as recorded/not. If you adopt a fixed DBS renewal policy, add an expiry the way SIA works.
 - **No document storage** — this tracks dates/refs, not scans. Attaching the actual licence/DBS PDFs would build on the blob-upload plumbing in [`12-integrations-webhooks.md`](./12-integrations-webhooks.md).
-- **Alerts reuse the finance email transport** (`src/lib/email.ts`, Resend) — the digest is a no-op until `RESEND_API_KEY` + a recipient exist, exactly like the invoice/contract reminders.
+- **Alerts reuse the finance email transport** (`src/lib/email.ts`: the company mailbox or Resend) — the digest is a no-op until email is set up (`RESEND_API_KEY` + a recipient exist, exactly like the invoice/contract reminders.

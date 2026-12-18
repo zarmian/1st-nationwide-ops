@@ -160,7 +160,7 @@ export async function deliverShurgardReport(
   if (!isEmailConfigured()) {
     return {
       ok: false,
-      reason: "Email isn't configured yet (set RESEND_API_KEY in Vercel).",
+      reason: "Email isn't set up yet — see Admin → Daily check for how to switch it on.",
     };
   }
 

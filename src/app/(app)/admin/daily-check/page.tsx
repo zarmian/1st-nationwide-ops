@@ -16,6 +16,7 @@ import { SettingsForm } from "./_components/SettingsForm";
 import { OfficerFix } from "./_components/OfficerFix";
 import { StaticShiftsCard } from "./_components/StaticShiftsCard";
 import { syncTimerConfigured } from "@/lib/syncKick";
+import { emailSender } from "@/lib/email";
 
 const OFFICER_CHIP: Record<OfficerFinding["action"], { label: string; className: string }> = {
   check: { label: "Looks wrong", className: "chip-amber" },
@@ -83,6 +84,7 @@ export default async function DailyCheckPage({
           enabled={settings.enabled}
           recipients={settings.recipients ?? ""}
           fallback={fallback}
+          emailSender={emailSender()}
         />
       </div>
 

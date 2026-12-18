@@ -41,7 +41,7 @@ Migration `20261018180000_daily_check`, additive.
 | `src/lib/autoAdd.ts` | `addStaticShift` (the shift it adds, billed and paid like *Record a completed shift*), `autoAddedShiftAt` + `replaceAutoAddedShift` (a person's own record of the shift replaces it), `markAutoAddedChecked` (**Looks right**). |
 | `src/app/api/cron/static-shifts/route.ts` | The 9am cron (`0 8,9 * * *` UTC — it runs on the one that's 9am in London). |
 | `src/app/(app)/admin/daily-check/_components/StaticShiftsCard.tsx` | Its card: on/off, **Run it now**, the last run, the auto-added shifts nobody has checked, and the nights it left. |
-| `src/lib/email.ts` | Sending, via Resend. |
+| `src/lib/email.ts` | Sending: through the company's mailbox (SMTP), else Resend. The settings card says where email goes out from and has **Send a test email** (`sendTestEmail` in `_actions.ts`: to the recipients, else the admin email). |
 
 ## Core flow (`runDailyCheck`)
 

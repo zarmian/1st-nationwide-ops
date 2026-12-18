@@ -38,7 +38,9 @@ edit → commit + push → PR → merge to main → Vercel auto-deploys
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_BOT_USERNAME` / `TELEGRAM_WEBHOOK_SECRET` | Telegram bot. | Bot |
 | `WHATSAPP_PHONE_ID` / `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Cloud API. Notifications queue but stay `SKIPPED` until set. | WhatsApp |
 | `HTTPSMS_API_KEY` / `HTTPSMS_FROM` | httpsms gateway (SMS channel). `HTTPSMS_FROM` = the gateway phone's own number in E.164. Optional `HTTPSMS_ENDPOINT` overrides the API URL for a self-hosted server. | SMS |
-| `RESEND_API_KEY` / `EMAIL_FROM` | Resend (emailing invoices + payslips via `src/lib/email.ts`). Buttons report "not set up yet" until set; `EMAIL_FROM` must be a Resend-verified sender. | Email |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` (/ `SMTP_SECURE`) | **Email through the company's own mailbox** (the owner's choice, Dec 2026: the cPanel mailbox `reports@1stnationwidesecurity.co.uk`, outgoing server `mail.1stnationwidesecurity.co.uk`, port 465, SSL). Used for every email the app sends (`src/lib/email.ts`, nodemailer) once host, user and password are set. `SMTP_PASS` is the mailbox password — a secret, set only in Vercel. `SMTP_SECURE` is only needed for SSL on a port other than 465. **Admin → Daily check** shows where email goes out from and has **Send a test email**. | Email |
+| `EMAIL_FROM` | Who the app's email is from, e.g. `1st Nationwide Security <reports@1stnationwidesecurity.co.uk>`. With the mailbox it defaults to the mailbox's address. | Email |
+| `RESEND_API_KEY` | Resend — the other way to send, used only when the mailbox isn't set. `EMAIL_FROM` must then be on a Resend-verified domain. | Email |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob (photo/signature uploads). | Uploads |
 | `BONLINE_WEBHOOK_SECRET` | Validates inbound bOnline call webhooks. | Calls |
 | Sentry (`SENTRY_*`) | Error reporting. Without it, prod errors are silent. | Recommended |

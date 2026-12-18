@@ -216,7 +216,7 @@ export async function sendManualReminder(
   if (!isEmailConfigured()) {
     return {
       ok: false,
-      error: "Email isn't set up yet. Add RESEND_API_KEY to send reminders.",
+      error: "Email isn't set up yet — see Admin → Daily check for how to switch it on.",
     };
   }
   const inv = await prisma.invoice.findUnique({

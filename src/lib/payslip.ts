@@ -261,7 +261,7 @@ export async function sendPayslipEmail(
   if (!isEmailConfigured()) {
     return {
       ok: false,
-      error: "Email isn't set up yet. Add RESEND_API_KEY to send payslips.",
+      error: "Email isn't set up yet — see Admin → Daily check for how to switch it on.",
     };
   }
   const data = await loadPayslip(officerId, from, to);

@@ -5,7 +5,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/authz";
 import { fail, ok, okVoid, type ActionResult } from "@/lib/actionResult";
-import { recipientsFrom, runDailyCheck } from "@/lib/dailyCheck";
+import { getDailyCheckSettings, recipientsFrom, runDailyCheck } from "@/lib/dailyCheck";
+import { emailSender, isEmailConfigured, sendEmail } from "@/lib/email";
 import { isUuid } from "@/lib/clientPreview";
 import { setActivityOfficer } from "@/lib/officerAssignment";
 import { runStaticShiftCheck } from "@/lib/staticShiftCheck";
@@ -111,4 +112,23 @@ export async function runStaticShiftsNow(): Promise<ActionResult<{ added: number
     console.error("Static-shift check (run now) failed:", e?.code ?? e?.name ?? "error");
     return fail("The check didn't finish — try again in a minute.");
   }
+}
+
+/** "Send a test email": a short email to the daily check's recipients (else
+ *  the admin email), to see email working end to end. */
+export async function sendTestEmail(): Promise<ActionResult<{ to: string }>> {
+  await requireAdmin();
+  if (!isEmailConfigured()) return fail("Email isn't set up yet — add the mailbox settings in Vercel, then redeploy.");
+  const settings = await getDailyCheckSettings();
+  const to = recipientsFrom(settings.recipients);
+  if (!to.length) return fail("There's nobody to send it to — add an address under “Send it to”.");
+  const from = emailSender();
+  const res = await sendEmail({
+    to,
+    subject: "Test email from 1st Nationwide Ops",
+    html: `<p>This is a test email from the 1st Nationwide Ops app.</p><p>If you're reading it, email is working: daily reports, invoices, payslips and the morning check can be sent${from ? ` from ${from.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c]!)}` : ""}.</p>`,
+    text: `This is a test email from the 1st Nationwide Ops app. If you're reading it, email is working${from ? ` (sent from ${from})` : ""}.`,
+  });
+  if (!res.ok) return fail(`It didn't send: ${res.error}`);
+  return ok({ to: to.join(", ") });
 }
