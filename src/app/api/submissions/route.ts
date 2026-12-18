@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { parseFields, validatePayload } from "@/lib/formTemplates";
-import { notifyVisitCompleted } from "@/lib/notifications";
+import { notifyAlarmCustomerAck, notifyVisitCompleted } from "@/lib/notifications";
 import {
   checkLimit,
   clientKey,
@@ -136,27 +136,23 @@ export async function POST(req: Request) {
     select: { id: true },
   });
 
-  // Routine scheduled activities auto-approve. They're not the customer-
-  // facing reports that need admin sign-off (that's ALARM_RESPONSE +
-  // ad-hoc submissions); they're just the officer confirming the
-  // scheduled task happened. Skipping the review queue keeps the queue
-  // focused on what actually needs reading.
-  const autoApprove =
-    data.form === "PATROL" ||
-    data.form === "VPI" ||
-    data.form === "LOCK" ||
-    data.form === "UNLOCK";
+  // Every report completes as soon as it's submitted — the owner removed the
+  // review step (Dec 2026); patrols, VPIs, lock-ups and unlocks already did.
+  // Nothing waits in "Awaiting review": the report is approved, its job
+  // completed, billed and its officer paid, and an alarm-response client who
+  // opted in gets the "attended" text — all that approving used to do (the
+  // never-sent ClientReport stub aside). Reports can still be opened on
+  // Admin → Reports.
   await prisma.reportReview.create({
     data: {
       submissionId: submitted.id,
-      status: autoApprove ? "APPROVED" : "PENDING",
-      reviewedAt: autoApprove ? new Date() : null,
+      status: "APPROVED",
+      reviewedAt: new Date(),
     },
   });
 
   // The officer has finished the report — move the Job out of the "live"
-  // dispatch view. For auto-approved forms we skip SUBMITTED entirely
-  // and go straight to APPROVED so dispatch + review queue stay clean.
+  // dispatch view, straight to APPROVED (completed).
   //
   // Map the form's arrivedAt → job.startedAt and departedAt →
   // job.completedAt. The /submit form captures both as the officer's
@@ -172,30 +168,31 @@ export async function POST(req: Request) {
         id: data.jobId,
         status: { in: ["OPEN", "ASSIGNED", "IN_PROGRESS"] },
       },
-      data: autoApprove
-        ? {
-            status: "APPROVED",
-            completedAt,
-            // Only overwrite startedAt if the officer actually entered
-            // one — preserves a cron-set value if the form left it blank.
-            ...(startedAt ? { startedAt } : {}),
-            ...(loc ?? {}),
-          }
-        : {
-            status: "SUBMITTED",
-            ...(startedAt ? { startedAt } : {}),
-            ...(loc ?? {}),
-          },
+      data: {
+        status: "APPROVED",
+        completedAt,
+        // Only overwrite startedAt if the officer actually entered
+        // one — preserves a cron-set value if the form left it blank.
+        ...(startedAt ? { startedAt } : {}),
+        ...(loc ?? {}),
+      },
     });
 
-    // Auto-approved forms go straight to APPROVED (completed) — snapshot the
-    // officer pay (+ billing) now so the job shows in payroll. Previously
-    // only patrol visits got this, so officer-completed jobs silently
-    // dropped out of an officer's pay. Reviewed (SUBMITTED) forms snapshot
-    // at admin approval instead.
-    if (autoApprove) {
-      await snapshotJobFinanceIfNeeded(data.jobId).catch((e) =>
-        console.error("snapshotJobFinanceIfNeeded failed", e),
+    // Completed — snapshot the officer pay (+ billing) now so the job shows
+    // in payroll and Finance.
+    await snapshotJobFinanceIfNeeded(data.jobId).catch((e) =>
+      console.error("snapshotJobFinanceIfNeeded failed", e),
+    );
+
+    // The alarm-response "attended" text for customers who opted in — sent
+    // when the report is in, as approving it used to. Deduped per job.
+    const done = await prisma.job.findUnique({
+      where: { id: data.jobId },
+      select: { type: true, customer: { select: { smsAlertsOn: true, contactPhone: true } } },
+    });
+    if (done?.type === "ALARM_RESPONSE" && done.customer?.smsAlertsOn && done.customer.contactPhone) {
+      await notifyAlarmCustomerAck(data.jobId).catch((e) =>
+        console.error("notifyAlarmCustomerAck failed", e),
       );
     }
   }

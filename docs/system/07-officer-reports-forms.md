@@ -6,7 +6,7 @@
 
 - Give any officer (staff or outside subcontractor, **no login required**) one permanent URL to file a report against a site + job type.
 - Let admins define **what** each report asks for, per customer/partner/site, without a deploy (`FormTemplate` + `FormBlueprint`, JSON field definitions).
-- Route submissions through an admin review queue and, for direct-customer jobs, queue a customer-facing `ClientReport`.
+- Complete every submission straight away (the owner removed the review step, Dec 2026). The review queue and its `ClientReport` stub only matter for reports submitted before then.
 - Produce staff-facing activity/Shurgard exports (PDF/CSV) off the same activity data.
 - **FastField reports** — our officers' reports filed on FastField (Shurgard and a few other clients) are imported by a robot and attached to their activities as approved submissions → [`18-fastfield.md`](./18-fastfield.md).
 - **Out of scope / cross-refs:** the `Job`/`PatrolVisit`/`Shift` records a submission completes → [`06-dispatch-jobs-alarms.md`](./06-dispatch-jobs-alarms.md); billing/pay snapshots triggered on submit/approve → [`09-finance-billing-pay.md`](./09-finance-billing-pay.md); the alarm-ack SMS + notifications → [`10-notifications.md`](./10-notifications.md); the three partner modes that decide whether a submission/report exists at all → [`08-partners.md`](./08-partners.md).
@@ -96,7 +96,7 @@ Source: `prisma/schema.prisma`. Money is `Decimal(10,2)`; all ids are `uuid` unl
 4. **Upload media** (if any): `PhotoGrid`/`SignaturePad` call `upload()` → `POST /api/blob/upload-token`, which validates `siteId` + content-type + 15 MB cap and returns a scoped token; the file lands under `uploads/…` and its public URL is stored in the field value.
 5. **Submit**: `onSubmit` grabs a best-effort GPS fix (8 s timeout, never blocks), then `POST /api/submissions` with `{siteId, jobId?, patrolVisitId?, shiftId?, form, formTemplateId?, officerNameRaw, arrivedAt?, departedAt?, lat?, lng?, payload}`. A shift-linked submit forces `form = "SHIFT_CHECK"`.
 6. **Server** (`api/submissions/route.ts`): rate-limits anonymous callers (`submissionLimiter`); Zod-parses the body; verifies the site is active; if `formTemplateId` set, re-loads the template, asserts `jobType` matches (or is null), and runs `validatePayload(fields, payload)` — coercing/validating each field, rejecting with `fieldErrors` on failure. Questions hidden by their conditions aren't required, and their answers aren't kept (the officer's form sends only the questions showing; the server drops the rest too) — so displays, the client report and PDFs never show them. **Payload is only validated when a template id is present.**
-7. **Persist**: create `FormSubmission`; create its `ReportReview`. **Auto-approve** (`status=APPROVED`, `reviewedAt=now`) for `PATROL | VPI | LOCK | UNLOCK`; everything else lands `PENDING`.
+7. **Persist**: create `FormSubmission`; create its `ReportReview` already **approved** (`status=APPROVED`, `reviewedAt=now`) — every form, since the owner removed the review step (Dec 2026; before that only `PATROL | VPI | LOCK | UNLOCK` were, and the rest waited `PENDING`). The linked job goes straight to `APPROVED` (completed, never `SUBMITTED`), is billed and its officer paid (`snapshotJobFinanceIfNeeded`), and for an alarm response whose customer opted in, `notifyAlarmCustomerAck` sends the "attended" text — what approving used to do, bar the never-sent `ClientReport` stub.
 8. **Cascade side-effects** (best-effort, non-blocking):
    - Linked `Job` → `APPROVED` (auto forms) or `SUBMITTED`; maps `arrivedAt→startedAt`, `departedAt→completedAt`; stamps GPS. Auto forms call `snapshotJobFinanceIfNeeded` (`src/lib/billing.ts`).
    - Linked `PatrolVisit` → `COMPLETED`; fires `notifyVisitCompleted`; snapshots visit billing + officer pay via `billForSite`/`payForOfficer` anchored on `scheduleDate`.
@@ -129,7 +129,7 @@ Source: `prisma/schema.prisma`. Money is `Decimal(10,2)`; all ids are `uuid` unl
 
 - **`/submit` is public** and the POST is rate-limited only for anonymous callers. The blob token route is public + rate-limited and enforces `siteId` active + content-type + 15 MB.
 - **Resolution order = SITE → CUSTOMER → PARTNER → GLOBAL**, first active match wins; within a scope an **exact `jobType` match beats a null (any) template**. Implemented twice (see gotchas).
-- **Every submission gets exactly one `ReportReview`.** Auto-approved kinds (`PATROL/VPI/LOCK/UNLOCK`) skip the queue; the rest need admin sign-off.
+- **Every submission gets exactly one `ReportReview`, approved at once** — nothing new reaches the review queue (Dec 2026). `/admin/reports` only shows reports submitted before then that were still pending or rejected; approving one there works as before.
 - **A `ClientReport` is created only at manual approval, and only for direct-customer jobs** — `job` present, `!reportedViaPartnerApp`, `job.customer.contactEmail` set. Auto-approved forms therefore never yield a client report (they never hit `approveReview`). Partner-app jobs never do either.
 - **`officerNameRaw` is always stored** (the human-typed name), independent of `submittedByUserId`.
 - Payload values are validated **only when a `formTemplateId` accompanies the submission**; a template-less submission saves raw `payload` untouched (name + times are still captured).
