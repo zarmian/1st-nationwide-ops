@@ -487,6 +487,13 @@ function isOfficerLabel(label: string): boolean {
 const NOT_OFFICER_NAME_LABEL =
   /\b(notes?|comments?|observations?|remarks?|reports?|descriptions?|incident|issues?|actions?|checks?|checked|signature|photos?)\b/i;
 
+/** A question that asks for the officer's name or licence (not their notes,
+ *  checks, signature or photos) — left out where the officer isn't named
+ *  (the client-facing activity report). */
+export function namesTheOfficer(label: string): boolean {
+  return isOfficerLabel(label) && !NOT_OFFICER_NAME_LABEL.test(label);
+}
+
 /** A tick or a yes / no answer — never a site or a person ("Yes", "N/A",
  *  "true" or "1", the value of a check box). */
 const YES_NO = /^(?:yes|no|y|n|n\/?a|none|nil|ok|true|false|0|1|-)\.?$/i;

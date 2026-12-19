@@ -124,6 +124,18 @@ export default async function PatrolVisitDetailPage({
         actions={
           (me.role === "ADMIN" || me.role === "DISPATCHER") ? (
             <>
+              {/* The client's copy: the visit and every report on it, as
+                  "1st Nationwide Mobile Patrol" (lib/reports/activityReport.ts). */}
+              {visit.site && (
+                <a
+                  href={`/api/reports/activity/visit/${visit.id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-secondary text-sm"
+                >
+                  Download report (PDF)
+                </a>
+              )}
               {visit.status !== "CANCELLED" && (
                 <Link
                   href={`/patrols/visits/${visit.id}/edit`}

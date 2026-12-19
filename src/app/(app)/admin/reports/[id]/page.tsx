@@ -137,7 +137,26 @@ export default async function ReviewDetailPage({
             })()}
           </>
         }
-        actions={<StatusChip status={review.status} />}
+        actions={
+          <>
+            {/* The activity's report for the client (lib/reports/activityReport.ts). */}
+            {(sub.jobId || sub.patrolVisitId) && (
+              <a
+                href={
+                  sub.jobId
+                    ? `/api/reports/activity/job/${sub.jobId}`
+                    : `/api/reports/activity/visit/${sub.patrolVisitId}`
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary text-sm"
+              >
+                Download report (PDF)
+              </a>
+            )}
+            <StatusChip status={review.status} />
+          </>
+        }
       />
 
       <div className="grid md:grid-cols-4 gap-4">
