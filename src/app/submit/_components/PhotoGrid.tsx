@@ -8,6 +8,7 @@ import {
   type PhotoValue,
   type SentPhoto,
 } from "../_lib/pendingFiles";
+import { shrinkPhoto } from "../_lib/shrinkPhoto";
 
 /** A photo already sent, as the server stores it. */
 export type Photo = SentPhoto;
@@ -70,10 +71,10 @@ export function PhotoGrid({
     const added: PendingFile[] = [];
     for (const file of toAdd) {
       try {
-        // Copied into memory now: a camera photo's file can stop being
-        // readable later on some phones, long before Submit.
-        const blob = new Blob([await file.arrayBuffer()], { type: file.type || "image/jpeg" });
-        added.push({ pendingId: newPendingId(), blob, name: file.name || "photo.jpg" });
+        // Shrunk for sending (about a tenth of the camera's file), held in
+        // memory until Submit (shrinkPhoto.ts).
+        const { blob, name } = await shrinkPhoto(file);
+        added.push({ pendingId: newPendingId(), blob, name });
       } catch {
         setError(`Couldn't read ${file.name || "that photo"} — take it again.`);
       }

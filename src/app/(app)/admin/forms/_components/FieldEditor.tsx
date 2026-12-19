@@ -345,7 +345,7 @@ export function FieldEditor({
               min={1}
               max={20}
               className="input"
-              value={field.meta?.maxCount ?? 5}
+              value={field.meta?.maxCount ?? 10}
               onChange={(e) =>
                 onChange({
                   meta: {
@@ -357,8 +357,8 @@ export function FieldEditor({
             />
           </div>
           <p className="text-xs text-slate-500 pb-2">
-            Officers can attach up to this many photos. Files upload directly
-            from the phone camera.
+            Officers can attach up to this many photos (at most 20; 10 when not set). They&apos;re
+            shrunk on the phone and sent when the officer presses Submit.
           </p>
         </div>
       )}
