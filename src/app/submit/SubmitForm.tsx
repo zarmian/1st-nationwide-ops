@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { FieldDef } from "@/lib/formTemplates";
 import { visibleKeys } from "@/lib/formConditions";
 import { siteMatchesSearch } from "@/lib/siteSearch";
@@ -107,9 +108,13 @@ export function SubmitForm({
   const [departedAt, setDepartedAt] = useState("");
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  // The scheduled work the report went on ("the patrol visit at 22:00"), if any.
-  const [linkedTo, setLinkedTo] = useState<{ kind: string; label: string } | null>(null);
+  // After a report is sent the form starts again, empty, with this note on
+  // top (owner, Dec 2026) — and the scheduled work it went on, if any.
+  const [sentNote, setSentNote] = useState<{ linked: { kind: string; label: string } | null } | null>(null);
+  const sentRef = useRef<HTMLDivElement | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
@@ -133,14 +138,14 @@ export function SubmitForm({
   // Warn before navigating away with unsaved input — a long report is easy
   // to lose to an accidental back-swipe.
   useEffect(() => {
-    if (!dirty || submitted) return;
+    if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty, submitted]);
+  }, [dirty]);
 
   // After a failed submit, move focus to the first invalid field so the
   // officer is taken straight to what needs fixing.
@@ -192,7 +197,7 @@ export function SubmitForm({
 
   // Keep the report on the phone as it's filled in, photos included.
   useEffect(() => {
-    if (!draftLoaded.current || !dirty || submitted) return;
+    if (!draftLoaded.current || !dirty) return;
     const t = setTimeout(() => {
       saveDraft(draftId, {
         savedAt: Date.now(),
@@ -207,7 +212,7 @@ export function SubmitForm({
       }).then((ok) => setCannotKeep(!ok));
     }, 400);
     return () => clearTimeout(t);
-  }, [draftId, dirty, submitted, siteId, formType, name, arrivedAt, departedAt, values, fix, clientRef]);
+  }, [draftId, dirty, siteId, formType, name, arrivedAt, departedAt, values, fix, clientRef]);
 
   /** Note where the phone is: once when the report is first touched, and
    *  again (at most once a minute) when photos are taken — they're taken
@@ -261,6 +266,7 @@ export function SubmitForm({
 
   function setField(key: string, v: unknown) {
     setDirty(true);
+    setSentNote(null);
     noteLocation();
     setValues((prev) => ({ ...prev, [key]: v }));
     if (fieldErrors[key]) {
@@ -268,6 +274,40 @@ export function SubmitForm({
       delete next[key];
       setFieldErrors(next);
     }
+  }
+
+  /** Back to the report form, empty, for the next report — the officer's
+   *  name kept, the site kept only when the page is that site's own link.
+   *  A one-off job / visit / shift link is dropped from the address. */
+  function startFresh(linked: { kind: string; label: string } | null) {
+    const params = new URLSearchParams(searchParams?.toString() ?? "");
+    const oneOff = ["jobId", "visitId", "shiftId"].filter((k) => params.has(k));
+    for (const k of oneOff) params.delete(k);
+    const siteLink = oneOff.length === 0 ? params.get("siteId") : null;
+    setRestored(null);
+    setSending(null);
+    setSiteId(siteLink && sites.some((x) => x.id === siteLink) ? siteLink : "");
+    setSiteSearch("");
+    setFormType("PATROL");
+    setValues({});
+    setArrivedAt(new Date().toISOString());
+    setDepartedAt("");
+    setFix(null);
+    fixAskedAt.current = 0;
+    setClientRef(newPendingId());
+    setFieldErrors({});
+    setError(null);
+    setDirty(false);
+    setSentNote({ linked });
+    if (oneOff.length) {
+      const rest = params.toString();
+      router.replace(rest ? `${pathname}?${rest}` : pathname);
+    }
+    requestAnimationFrame(() => {
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+      sentRef.current?.focus({ preventScroll: true });
+    });
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -351,52 +391,12 @@ export function SubmitForm({
         throw new Error(j?.error ?? "Could not save the report");
       }
       void deleteDraft(draftId);
-      setRestored(null);
-      setLinkedTo(j?.linked ?? null);
-      setSubmitted(true);
+      startFresh(j?.linked ?? null);
     } catch (err: any) {
       setError(err.message ?? "Something went wrong");
     } finally {
       setSubmitting(false);
     }
-  }
-
-  if (submitted) {
-    return (
-      <div className="card p-6 text-center">
-        <div className="mx-auto mb-3 h-12 w-12 rounded-full bg-brand-blue-light text-brand-blue-dark grid place-items-center text-2xl">
-          ✓
-        </div>
-        <h2 className="text-lg font-semibold text-brand-navy">
-          Report submitted
-        </h2>
-        <p className="text-sm text-slate-600 mt-1">
-          Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Your report has been sent to
-          the office.
-        </p>
-        {linkedTo && (
-          <p className="text-sm text-slate-600 mt-1">
-            It&apos;s been added to {linkedTo.label}, already on the schedule.
-          </p>
-        )}
-        <button
-          onClick={() => {
-            setSubmitted(false);
-            setLinkedTo(null);
-            setSiteId("");
-            setValues({});
-            setArrivedAt(new Date().toISOString());
-            setDepartedAt("");
-            setFix(null);
-            setClientRef(newPendingId());
-            setDirty(false);
-          }}
-          className="btn-primary mt-5"
-        >
-          Submit another
-        </button>
-      </div>
-    );
   }
 
   const lockedSite = lockedFromJob
@@ -408,6 +408,31 @@ export function SubmitForm({
 
   return (
     <form className="card p-6 space-y-4" onSubmit={onSubmit}>
+      {sentNote && (
+        <div
+          ref={sentRef}
+          tabIndex={-1}
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 flex items-start gap-3 outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+        >
+          <span aria-hidden="true" className="font-semibold">
+            ✓
+          </span>
+          <span className="flex-1">
+            Report sent{name.trim() ? `, thanks ${name.trim().split(/\s+/)[0]}` : ""}.
+            {sentNote.linked ? ` It's been added to ${sentNote.linked.label}, already on the schedule.` : ""} This is a
+            new form for your next report.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSentNote(null)}
+            className="-m-2 p-2 text-emerald-900/70 hover:text-emerald-900"
+            aria-label="Close this message"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {restored && (
         <div
           role="status"
@@ -488,6 +513,7 @@ export function SubmitForm({
               value={siteId}
               onChange={(e) => {
                 setDirty(true);
+                setSentNote(null);
                 setSiteId(e.target.value);
                 setValues({});
                 setFieldErrors({});
@@ -581,7 +607,7 @@ export function SubmitForm({
         disabled={submitting}
         aria-busy={submitting}
       >
-        {sending
+        {submitting && sending
           ? `Sending photo ${sending.n} of ${sending.total}${sending.percent > 0 ? ` (${sending.percent}%)` : ""}…`
           : submitting
             ? "Sending report…"
