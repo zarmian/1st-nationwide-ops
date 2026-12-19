@@ -59,32 +59,67 @@ async function sendOne(
   throw lastError ?? new Error("No signal");
 }
 
+/** Photos sent at once — quicker than one by one, light enough for a weak signal. */
+const AT_ONCE = 3;
+
 /**
- * Send every photo and signature still waiting in the answers, one at a
+ * Send every photo and signature still waiting in the answers, three at a
  * time. After each, `onSent` gets the field, the file's pendingId and its
  * URL, so the form keeps what's gone — a signal that drops part-way only
- * leaves the rest for the next press of Submit. Returns the answers with
- * everything sent; throws when a file can't be sent.
+ * leaves the rest for the next press of Submit. `onProgress` gets how many
+ * are sent and how far the whole lot has got (0–100, by size). Returns the
+ * answers with everything sent; throws when a file can't be sent (the others
+ * under way finish first).
  */
 export async function sendPendingFiles(
   answers: Record<string, unknown>,
   siteId: string,
   handlers: {
-    /** Which file of how many is going, and how far it's got (0–100). */
-    onProgress?: (n: number, total: number, percent: number) => void;
+    onProgress?: (sent: number, total: number, percent: number) => void;
     onSent?: (key: string, pendingId: string, url: string) => void;
   } = {},
 ): Promise<Record<string, unknown>> {
-  const slots = pendingSlots(answers);
-  let current = answers;
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    handlers.onProgress?.(i + 1, slots.length, 0);
-    const url = await sendOne(slot.file, slot.kind === "signature" ? "signatures" : "photos", siteId, (pct) =>
-      handlers.onProgress?.(i + 1, slots.length, pct),
+  // Each file once, though one can sit on two questions.
+  const seen = new Set<string>();
+  const slots = pendingSlots(answers).filter((x) => !seen.has(x.file.pendingId) && seen.add(x.file.pendingId));
+  const sizes = slots.map((x) => Math.max(1, x.file.blob.size));
+  const totalSize = sizes.reduce((a, b) => a + b, 0);
+  const loaded = sizes.map(() => 0);
+  let sent = 0;
+  const report = () =>
+    handlers.onProgress?.(
+      sent,
+      slots.length,
+      Math.min(100, Math.round((loaded.reduce((a, b) => a + b, 0) / totalSize) * 100)),
     );
-    current = withSent(current, slot.key, slot.file.pendingId, url);
-    handlers.onSent?.(slot.key, slot.file.pendingId, url);
-  }
+  report();
+
+  let current = answers;
+  let failure: unknown = null;
+  let next = 0;
+  const worker = async () => {
+    while (failure == null && next < slots.length) {
+      const i = next++;
+      const slot = slots[i];
+      try {
+        const url = await sendOne(slot.file, slot.kind === "signature" ? "signatures" : "photos", siteId, (pct) => {
+          loaded[i] = (sizes[i] * pct) / 100;
+          report();
+        });
+        loaded[i] = sizes[i];
+        sent++;
+        // The same file wherever it sits (it can be on two questions).
+        for (const s of pendingSlots(current)) {
+          if (s.file.pendingId === slot.file.pendingId) current = withSent(current, s.key, s.file.pendingId, url);
+        }
+        handlers.onSent?.(slot.key, slot.file.pendingId, url);
+        report();
+      } catch (err) {
+        failure = err ?? new Error("No signal");
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, slots.length) }, worker));
+  if (failure != null) throw failure;
   return current;
 }

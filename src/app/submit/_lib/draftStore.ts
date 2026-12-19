@@ -4,7 +4,10 @@
  * pushing the browser out of memory, or the officer driving off to find
  * signal before pressing Submit again. One draft per job / patrol visit /
  * shift (and one for a report not started from any); deleted once the
- * report is sent; dropped after a week.
+ * report is sent; dropped after a week. Each report has its own draft:
+ * one per job / visit / shift, and one per report not started from any
+ * ("report:<its reference>") — so an officer can start a new report and
+ * come back to an unfinished one (listDrafts; owner, Dec 2026).
  *
  * Photos are stored once each (store "files", keyed "<draft>|<pendingId>"),
  * the rest of the report as a small record (store "drafts") — so saving
@@ -35,13 +38,35 @@ export type ReportDraft = {
   clientRef?: string;
 };
 
-/** The draft's key: the job, visit or shift the report is for, else "general". */
-export function draftKey(ids: { jobId?: string | null; visitId?: string | null; shiftId?: string | null }): string {
+/** The draft's key: the job, visit or shift the report is for, else the
+ *  report's own reference ("report:<ref>"). ("general" was the one draft a
+ *  phone had before; such a draft is still listed and can be continued.) */
+export function draftKey(
+  ids: { jobId?: string | null; visitId?: string | null; shiftId?: string | null },
+  clientRef?: string,
+): string {
   if (ids.jobId) return `job:${ids.jobId}`;
   if (ids.visitId) return `visit:${ids.visitId}`;
   if (ids.shiftId) return `shift:${ids.shiftId}`;
-  return "general";
+  return clientRef ? `report:${clientRef}` : "general";
 }
+
+/** A draft not tied to a job, visit or shift (continued on the plain form). */
+export function isReportDraftKey(key: string): boolean {
+  return key.startsWith("report:") || key === "general";
+}
+
+/** One unsent report on this phone, for the list. */
+export type DraftSummary = {
+  key: string;
+  savedAt: number;
+  siteId: string;
+  formType: string;
+  /** Photos and signatures waiting on the phone. */
+  photos: number;
+  /** For a draft tied to one: the job, visit or shift it's for. */
+  link: { param: "jobId" | "visitId" | "shiftId"; id: string } | null;
+};
 
 /** A waiting file as it sits in the stored record: its photo is in FILES. */
 type FileRef = { __file: string; name: string };
@@ -107,6 +132,57 @@ function openDb(): Promise<IDBDatabase | null> {
       resolve(null);
     }
   });
+}
+
+/** Every unsent report on this phone, newest first (a week old or more: dropped). */
+export async function listDrafts(): Promise<DraftSummary[]> {
+  const db = await openDb();
+  if (!db) return [];
+  const rows = await new Promise<{ key: string; draft: ReportDraft }[]>((resolve) => {
+    const out: { key: string; draft: ReportDraft }[] = [];
+    try {
+      const tx = db.transaction(DRAFTS, "readonly");
+      const req = tx.objectStore(DRAFTS).openCursor();
+      req.onsuccess = () => {
+        const c = req.result;
+        if (!c) return;
+        out.push({ key: String(c.key), draft: c.value as ReportDraft });
+        c.continue();
+      };
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = tx.onabort = () => resolve(out);
+    } catch {
+      resolve(out);
+    }
+  });
+  db.close();
+  const now = Date.now();
+  const fresh: DraftSummary[] = [];
+  for (const { key, draft } of rows) {
+    if (!draft || typeof draft.savedAt !== "number") continue;
+    if (now - draft.savedAt > MAX_AGE_MS) {
+      await deleteDraft(key);
+      continue;
+    }
+    // Each photo once, though one can sit on two questions.
+    const files = new Set<string>();
+    for (const v of Object.values(draft.values ?? {})) {
+      if (isFileRef(v)) files.add(v.__file);
+      else if (Array.isArray(v)) for (const item of v) if (isFileRef(item)) files.add(item.__file);
+    }
+    const photos = files.size;
+    const m = /^(job|visit|shift):(.+)$/.exec(key);
+    const param = m ? (({ job: "jobId", visit: "visitId", shift: "shiftId" }) as const)[m[1] as "job" | "visit" | "shift"] : null;
+    fresh.push({
+      key,
+      savedAt: draft.savedAt,
+      siteId: draft.siteId ?? "",
+      formType: draft.formType ?? "",
+      photos,
+      link: param && m ? { param, id: m[2] } : null,
+    });
+  }
+  return fresh.sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export async function loadDraft(key: string): Promise<ReportDraft | null> {

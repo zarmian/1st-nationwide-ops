@@ -53,8 +53,10 @@ export function pendingSlots(answers: Record<string, unknown>): PendingSlot[] {
   return out;
 }
 
+/** How many photos / signatures are waiting — each once, though one can sit
+ *  on two questions (carried over when the type of job changed). */
 export function countPending(answers: Record<string, unknown>): number {
-  return pendingSlots(answers).length;
+  return new Set(pendingSlots(answers).map((x) => x.file.pendingId)).size;
 }
 
 /**

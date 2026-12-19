@@ -9,7 +9,17 @@ import { SignaturePad } from "./_components/SignaturePad";
 import { PhotoGrid } from "./_components/PhotoGrid";
 import { countPending, newPendingId, withSent, type PhotoValue, type SignatureValue } from "./_lib/pendingFiles";
 import { sendPendingFiles } from "./_lib/sendPendingFiles";
-import { deleteDraft, draftKey, loadDraft, saveDraft } from "./_lib/draftStore";
+import {
+  deleteDraft,
+  draftKey,
+  isReportDraftKey,
+  listDrafts,
+  loadDraft,
+  saveDraft,
+  type DraftSummary,
+  type ReportDraft,
+} from "./_lib/draftStore";
+import { carryAnswers } from "./_lib/carryAnswers";
 
 /** Said whenever sending fails for want of signal — nothing is lost. */
 const NO_SIGNAL =
@@ -119,20 +129,29 @@ export function SubmitForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
   // Sending the photos and signatures that waited on the phone ("2 of 5").
-  const [sending, setSending] = useState<{ n: number; total: number; percent: number } | null>(null);
+  const [sending, setSending] = useState<{ sent: number; total: number; percent: number } | null>(null);
   // Where the phone was while the report was filled in — sent as the proof
   // of presence, so a report sent later, away from the site (no signal
   // there), still shows it was done on site.
   const [fix, setFix] = useState<Fix | null>(null);
   const fixAskedAt = useRef(0);
-  // The unsent report, kept on the phone (IndexedDB) until it's sent.
-  const draftId = draftKey({ jobId: prefilledJobId, visitId: prefilledVisitId, shiftId: prefilledShiftId });
-  const draftLoaded = useRef(false);
-  const [restored, setRestored] = useState<{ savedAt: number; waiting: number } | null>(null);
-  const [cannotKeep, setCannotKeep] = useState(false);
   // This report's own reference, sent with every try: if the signal drops
   // just after it reaches the office, sending again doesn't make a copy.
   const [clientRef, setClientRef] = useState(() => newPendingId());
+  // The unsent report, kept on the phone (IndexedDB) as it's filled in,
+  // photos included — its own draft (draftStore.ts): the job / visit /
+  // shift's, else one per report, so a report left unfinished stays in the
+  // phone's drafts while the officer starts another.
+  const linkedKey =
+    prefilledJobId || prefilledVisitId || prefilledShiftId
+      ? draftKey({ jobId: prefilledJobId, visitId: prefilledVisitId, shiftId: prefilledShiftId })
+      : null;
+  const [openDraftKey, setOpenDraftKey] = useState<string | null>(null);
+  const draftId = linkedKey ?? openDraftKey ?? draftKey({}, clientRef);
+  const draftLoaded = useRef(false);
+  const [restored, setRestored] = useState<{ savedAt: number; waiting: number } | null>(null);
+  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+  const [cannotKeep, setCannotKeep] = useState(false);
   const [online, setOnline] = useState(true);
 
   // Warn before navigating away with unsaved input — a long report is easy
@@ -168,32 +187,54 @@ export function SubmitForm({
     };
   }, []);
 
-  // Bring back a report that wasn't sent (no signal, or the page closed).
+  /** Put a saved draft back on the form. */
+  function restoreDraft(key: string, d: ReportDraft) {
+    if (!lockedFromJob) {
+      setSiteId(d.siteId);
+      setFormType(d.formType || "PATROL");
+    }
+    setName(d.name || officerName);
+    setArrivedAt(isoOr(d.arrivedAt, new Date().toISOString()));
+    setDepartedAt(isoOr(d.departedAt, ""));
+    setValues(d.values ?? {});
+    setFix(d.fix ?? null);
+    if (d.clientRef) setClientRef(d.clientRef);
+    setOpenDraftKey(isReportDraftKey(key) ? key : null);
+    setFieldErrors({});
+    setError(null);
+    setSentNote(null);
+    setDirty(true);
+    setRestored({ savedAt: d.savedAt, waiting: countPending(d.values ?? {}) });
+  }
+
+  const refreshDrafts = useCallback(() => {
+    listDrafts().then(setDrafts);
+  }, []);
+
+  // Bring back the latest unsent report (no signal, or the page closed) —
+  // the job's, visit's or shift's on its own link — and list the others.
   useEffect(() => {
     let cancelled = false;
-    loadDraft(draftId)
-      .then((d) => {
-        if (cancelled || !d) return;
-        if (!lockedFromJob) {
-          setSiteId(d.siteId);
-          setFormType(d.formType);
-        }
-        setName(d.name);
-        setArrivedAt(isoOr(d.arrivedAt, new Date().toISOString()));
-        setDepartedAt(isoOr(d.departedAt, ""));
-        setValues(d.values ?? {});
-        setFix(d.fix ?? null);
-        if (d.clientRef) setClientRef(d.clientRef);
-        setDirty(true);
-        setRestored({ savedAt: d.savedAt, waiting: countPending(d.values ?? {}) });
-      })
-      .finally(() => {
-        draftLoaded.current = true;
-      });
+    (async () => {
+      const all = await listDrafts();
+      const key = linkedKey ?? all.find((x) => isReportDraftKey(x.key))?.key ?? null;
+      const d = key ? await loadDraft(key) : null;
+      if (cancelled) return;
+      if (key && d) restoreDraft(key, d);
+      setDrafts(all);
+    })().finally(() => {
+      draftLoaded.current = true;
+    });
     return () => {
       cancelled = true;
     };
-  }, [draftId, lockedFromJob]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per report link
+  }, [linkedKey]);
+
+  // The type of job or the site changed, so may the questions: nothing
+  // filled in is lost — photos and the signature move onto the new form
+  // (carryAnswers.ts).
+  const prevTemplate = useRef<SubmitTemplate | null>(null);
 
   // Keep the report on the phone as it's filled in, photos included.
   useEffect(() => {
@@ -230,22 +271,67 @@ export function SubmitForm({
     [fix],
   );
 
-  function startAgain() {
-    void deleteDraft(draftId);
+  /** The form as on opening: a new report (new reference, new arrival),
+   *  the officer's name kept. */
+  function blankForm(site: string) {
     setRestored(null);
+    setSending(null);
+    setOpenDraftKey(null);
     if (!lockedFromJob) {
-      setSiteId(prefilledSiteId ?? "");
+      setSiteId(site);
       setFormType(mapJobTypeToForm(prefilledJobType) ?? "PATROL");
     }
-    setName(officerName);
+    setSiteSearch("");
+    setValues({});
     setArrivedAt(new Date().toISOString());
     setDepartedAt("");
-    setValues({});
     setFix(null);
+    fixAskedAt.current = 0;
     setClientRef(newPendingId());
     setFieldErrors({});
     setError(null);
     setDirty(false);
+  }
+
+  /** Save what's on the form now (the timed save may not have run yet). */
+  async function saveNow() {
+    if (!dirty) return;
+    await saveDraft(draftId, { savedAt: Date.now(), siteId, formType, name, arrivedAt, departedAt, values, fix, clientRef });
+  }
+
+  /** Throw this report away, photos and all, and start again. */
+  async function deleteThisDraft() {
+    if (!window.confirm("Delete this unsent report and its photos?")) return;
+    await deleteDraft(draftId);
+    blankForm(prefilledSiteId ?? "");
+    refreshDrafts();
+  }
+
+  /** Start another report — this one stays in the drafts on this phone. */
+  async function newReport() {
+    await saveNow();
+    blankForm("");
+    refreshDrafts();
+  }
+
+  /** Go back to an unsent report: one for a job / visit / shift opens on
+   *  its own link; any other comes back here. This one is kept. */
+  async function continueDraft(x: DraftSummary) {
+    await saveNow();
+    if (x.link) {
+      router.push(`${pathname}?${x.link.param}=${encodeURIComponent(x.link.id)}`);
+      return;
+    }
+    const d = await loadDraft(x.key);
+    if (d) restoreDraft(x.key, d);
+    refreshDrafts();
+    requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+  }
+
+  async function deleteOtherDraft(x: DraftSummary) {
+    if (!window.confirm("Delete this unsent report and its photos?")) return;
+    await deleteDraft(x.key);
+    refreshDrafts();
   }
 
   // Word by word, any order: "Shurgard Harrow", "harrow HA3" (lib/siteSearch.ts).
@@ -263,6 +349,13 @@ export function SubmitForm({
     () => resolveTemplate(siteId, formType, sites, templates),
     [siteId, formType, sites, templates],
   );
+  useEffect(() => {
+    const prev = prevTemplate.current;
+    prevTemplate.current = template;
+    if (prev && template && prev.id !== template.id) {
+      setValues((v) => carryAnswers(v, prev.fields, template.fields));
+    }
+  }, [template]);
 
   function setField(key: string, v: unknown) {
     setDirty(true);
@@ -286,6 +379,7 @@ export function SubmitForm({
     const siteLink = oneOff.length === 0 ? params.get("siteId") : null;
     setRestored(null);
     setSending(null);
+    setOpenDraftKey(null);
     setSiteId(siteLink && sites.some((x) => x.id === siteLink) ? siteLink : "");
     setSiteSearch("");
     setFormType("PATROL");
@@ -299,6 +393,7 @@ export function SubmitForm({
     setError(null);
     setDirty(false);
     setSentNote({ linked });
+    refreshDrafts();
     if (oneOff.length) {
       const rest = params.toString();
       router.replace(rest ? `${pathname}?${rest}` : pathname);
@@ -341,8 +436,16 @@ export function SubmitForm({
       }
       try {
         answers = await sendPendingFiles(answers, siteId, {
-          onProgress: (n, total, percent) => setSending({ n, total, percent }),
-          onSent: (k, pendingId, url) => setValues((prev) => withSent(prev, k, pendingId, url)),
+          onProgress: (sent, total, percent) => setSending({ sent, total, percent }),
+          // Swap the sent file wherever it sits (it can be on two questions).
+          onSent: (_k, pendingId, url) =>
+            setValues((prev) => {
+              let next = prev;
+              for (const [key, v] of Object.entries(prev)) {
+                if (Array.isArray(v) || (v && typeof v === "object")) next = withSent(next, key, pendingId, url);
+              }
+              return next;
+            }),
         });
       } catch {
         noSignal();
@@ -353,7 +456,8 @@ export function SubmitForm({
     }
 
     // Where the report was filled in (taken on site), else where the phone is now.
-    const coords = fix ?? (await currentFix());
+    // (Waits at most 3 s for a fix now — never holds up sending.)
+    const coords = fix ?? (await currentFix(3000));
     let res: Response;
     try {
       res = await fetch("/api/submissions", {
@@ -399,6 +503,17 @@ export function SubmitForm({
     }
   }
 
+  // The drafts other than the one on the form.
+  const otherDrafts = drafts.filter((x) => x.key !== draftId);
+  const draftTitle = (x: DraftSummary) =>
+    [
+      sites.find((st) => st.id === x.siteId)?.name ?? "No site yet",
+      FORM_TYPES.find((t) => t.value === x.formType)?.label ?? null,
+      x.photos ? `${x.photos} photo${x.photos === 1 ? "" : "s"}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
   const lockedSite = lockedFromJob
     ? sites.find((s) => s.id === siteId) ?? null
     : null;
@@ -443,12 +558,60 @@ export function SubmitForm({
             {restored.waiting > 0
               ? `, with ${restored.waiting} photo${restored.waiting === 1 ? "" : "s"} waiting to send`
               : ""}
-            . Carry on, or start again.
+            . Carry on, or start a new one — this one stays in your drafts.
           </span>
-          <button type="button" onClick={startAgain} className="btn-secondary text-sm">
-            Start again
+          <span className="flex gap-2">
+            {!linkedKey && (
+              <button type="button" onClick={newReport} className="btn-secondary text-sm">
+                New report
+              </button>
+            )}
+            <button type="button" onClick={deleteThisDraft} className="btn-ghost text-sm">
+              Delete it
+            </button>
+          </span>
+        </div>
+      )}
+      {!restored && dirty && !cannotKeep && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+          <span className="flex-1 min-w-[10rem]">✓ Saved on this phone as a draft, photos included.</span>
+          {!linkedKey && (
+            <button type="button" onClick={newReport} className="btn-ghost text-xs">
+              New report
+            </button>
+          )}
+          <button type="button" onClick={deleteThisDraft} className="btn-ghost text-xs">
+            Delete
           </button>
         </div>
+      )}
+      {otherDrafts.length > 0 && (
+        <details className="rounded-xl border border-slate-200 bg-white p-3 text-sm" open={otherDrafts.length <= 3}>
+          <summary className="cursor-pointer font-medium text-brand-navy">
+            Unsent reports on this phone ({otherDrafts.length})
+          </summary>
+          <ul className="mt-2 space-y-2">
+            {otherDrafts.map((x) => (
+              <li key={x.key} className="flex flex-wrap items-center gap-2">
+                <span className="flex-1 min-w-[12rem] text-slate-700">
+                  {draftTitle(x)}
+                  <span className="text-slate-500"> · saved {SAVED_AT.format(new Date(x.savedAt))}</span>
+                </span>
+                <button type="button" onClick={() => continueDraft(x)} className="btn-secondary text-sm">
+                  Continue
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteOtherDraft(x)}
+                  className="btn-ghost text-sm"
+                  aria-label={`Delete the unsent report: ${draftTitle(x)}`}
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {!online && (
         <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
@@ -477,8 +640,9 @@ export function SubmitForm({
               id="jobType"
               value={formType}
               onChange={(e) => {
+                // Nothing is lost: answers stay, photos follow (carryAnswers).
+                setDirty(true);
                 setFormType(e.target.value);
-                setValues({});
                 setFieldErrors({});
               }}
               className="input"
@@ -515,7 +679,6 @@ export function SubmitForm({
                 setDirty(true);
                 setSentNote(null);
                 setSiteId(e.target.value);
-                setValues({});
                 setFieldErrors({});
               }}
               className="input"
@@ -608,7 +771,7 @@ export function SubmitForm({
         aria-busy={submitting}
       >
         {submitting && sending
-          ? `Sending photo ${sending.n} of ${sending.total}${sending.percent > 0 ? ` (${sending.percent}%)` : ""}…`
+          ? `Sending ${sending.total === 1 ? "photo" : `${sending.total} photos`}… ${sending.percent}%`
           : submitting
             ? "Sending report…"
             : "Submit report"}
@@ -920,7 +1083,8 @@ function FieldInput({
       );
     case "multiphoto": {
       const photos = (Array.isArray(value) ? value : []) as PhotoValue[];
-      const max = field.meta?.maxCount ?? 5;
+      // 10 when the form doesn't set it (Admin → Forms → Max photos, up to 20).
+      const max = field.meta?.maxCount ?? 10;
       return (
         <div>
           {labelEl}

@@ -33,6 +33,9 @@ describe("pendingSlots / countPending", () => {
     ]);
     expect(countPending(answers)).toBe(3);
     expect(countPending({ notes: "x", photos: [] })).toBe(0);
+    // One photo on two questions (carried over to another form) counts once.
+    const shared = file("p9");
+    expect(countPending({ patrol_photos: [shared], lock_photos: [shared] })).toBe(1);
   });
 });
 
