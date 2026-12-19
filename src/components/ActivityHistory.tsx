@@ -21,6 +21,7 @@ export const ACTION_LABEL: Record<string, string> = {
   merged_nexus: "Merged with its Nexus copy",
   added_by_claude: "Added by Claude",
   auto_added_checked: "Checked: looks right",
+  report_linked: "Officer's report added",
 };
 
 export function actionLabel(action: string): string {

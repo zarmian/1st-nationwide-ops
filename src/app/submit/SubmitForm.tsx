@@ -104,6 +104,8 @@ export function SubmitForm({
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // The scheduled work the report went on ("the patrol visit at 22:00"), if any.
+  const [linkedTo, setLinkedTo] = useState<{ kind: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
@@ -339,6 +341,7 @@ export function SubmitForm({
       }
       void deleteDraft(draftId);
       setRestored(null);
+      setLinkedTo(j?.linked ?? null);
       setSubmitted(true);
     } catch (err: any) {
       setError(err.message ?? "Something went wrong");
@@ -360,9 +363,15 @@ export function SubmitForm({
           Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Your report has been sent to
           the office.
         </p>
+        {linkedTo && (
+          <p className="text-sm text-slate-600 mt-1">
+            It&apos;s been added to {linkedTo.label}, already on the schedule.
+          </p>
+        )}
         <button
           onClick={() => {
             setSubmitted(false);
+            setLinkedTo(null);
             setSiteId("");
             setValues({});
             setArrivedAt(localNow());
