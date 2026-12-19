@@ -33,6 +33,8 @@ async function sendOne(
     // Signal gone: stop now rather than wait out the retries.
     const onOffline = () => abort.abort();
     window.addEventListener("offline", onOffline);
+    // The library can report progress once more after it has finished.
+    let finished = false;
     try {
       const sent = await upload(`uploads/${folder}/${file.name}`, body, {
         access: "public",
@@ -41,13 +43,15 @@ async function sendOne(
         abortSignal: abort.signal,
         onUploadProgress: ({ percentage }) => {
           moved = Date.now();
-          onPercent(Math.round(percentage));
+          if (!finished) onPercent(Math.round(percentage));
         },
       });
+      finished = true;
       return sent.url;
     } catch (err) {
       lastError = err;
     } finally {
+      finished = true;
       clearInterval(watchdog);
       window.removeEventListener("offline", onOffline);
     }
