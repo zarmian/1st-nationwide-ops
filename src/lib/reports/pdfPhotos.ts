@@ -22,7 +22,25 @@ export type PhotoOptions = {
   deadline?: number;
   /** Test seam. */
   fetchImpl?: typeof fetch;
+  /** Folders of our Blob store photos may come from (default FastField's
+   *  only; the activity report adds the report form's photos and signatures). */
+  folders?: string[];
 };
+
+/** An address on our Blob store (`host`; any store's when null), under one of
+ *  `folders` ("uploads/photos/"). */
+function isOwnStoreUrl(url: string, host: string | null, folders: string[]): boolean {
+  if (url.length > 1000) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return false;
+  if (host ? u.hostname !== host : !/^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/.test(u.hostname)) return false;
+  return folders.some((f) => u.pathname.startsWith(`/${f}`));
+}
 
 export type LoadedPhotos = {
   /** url → data URI of a JPEG. */
@@ -76,7 +94,7 @@ export async function shrinkForPrint(
 }
 
 export async function loadPhotosForPrint(urls: string[], opts: PhotoOptions = {}): Promise<LoadedPhotos> {
-  const { maxPx = 640, quality = 60, concurrency = 6, deadline, fetchImpl = fetch } = opts;
+  const { maxPx = 640, quality = 60, concurrency = 6, deadline, fetchImpl = fetch, folders } = opts;
   const host = blobStoreHost(process.env.BLOB_READ_WRITE_TOKEN);
   const wanted = Array.from(new Set(urls));
   const images = new Map<string, string>();
@@ -86,7 +104,8 @@ export async function loadPhotosForPrint(urls: string[], opts: PhotoOptions = {}
   async function worker() {
     while (next < wanted.length) {
       const url = wanted[next++];
-      if ((deadline != null && Date.now() > deadline) || !isOurPhotoUrl(url, host)) {
+      const allowed = folders ? isOwnStoreUrl(url, host, folders) : isOurPhotoUrl(url, host);
+      if ((deadline != null && Date.now() > deadline) || !allowed) {
         missing++;
         continue;
       }

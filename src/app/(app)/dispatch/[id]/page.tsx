@@ -189,6 +189,18 @@ export default async function JobDetailPage({
                 label={`${(job.typeLabel ?? job.type.replace(/_/g, " "))} @ ${job.site?.name ?? "site"}`}
               />
             )}
+            {/* The client's copy: the visit and every report on it, as
+                "1st Nationwide Mobile Patrol" (lib/reports/activityReport.ts). */}
+            {(me.role === "ADMIN" || me.role === "DISPATCHER") && job.site && (
+              <a
+                href={`/api/reports/activity/job/${job.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary text-sm"
+              >
+                Download report (PDF)
+              </a>
+            )}
             {/* Edit allowed for dispatcher + admin — the form doesn't
                 touch billed/paid; finance stays admin-only.
                 Restore stays admin-only above. */}
