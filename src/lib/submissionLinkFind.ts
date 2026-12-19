@@ -1,6 +1,7 @@
 /**
  * Loads the work near a report from the officer's form and picks the
- * scheduled activity it's for (rules: submissionLink.ts). Never a partner's
+ * scheduled activity it's for (rules: submissionLink.ts — by place and time,
+ * never by the kind of work). Never a partner's
  * work (their officers report in their own app), a cancelled one, or a job
  * that stands for a shift (billed through the shift); missed visits and
  * shifts are kept — the report is the evidence the work was done.
@@ -9,7 +10,6 @@ import { prisma } from "@/lib/db";
 import {
   MATCH_WINDOW_MIN,
   SHIFT_GRACE_MIN,
-  WIDE_MATCH_WINDOW_MIN,
   type ActivityCandidate,
   type ShiftCandidate,
 } from "@/lib/fastfield";
@@ -126,7 +126,8 @@ async function shiftsNear(siteId: string, from: Date): Promise<ShiftCandidate[]>
   }));
 }
 
-/** The scheduled activity a report without one is for, or null. */
+/** The scheduled activity a report without one is for, or null. The form's
+ *  type only rules out shift check-ins (they always come with their shift). */
 export async function findSubmissionLink(input: {
   siteId: string;
   formType: string;
@@ -138,19 +139,9 @@ export async function findSubmissionLink(input: {
   if (input.formType === "SHIFT_CHECK") return null;
   const now = input.now ?? new Date();
   const { span, when } = submissionSpan(input.arrivedAt, input.departedAt, now);
-  const [shifts, near, far] = await Promise.all([
+  const [shifts, near] = await Promise.all([
     shiftsNear(input.siteId, span.from),
     activitiesNear(input.siteId, when, MATCH_WINDOW_MIN),
-    activitiesNear(input.siteId, when, WIDE_MATCH_WINDOW_MIN),
   ]);
-  return planSubmissionLink({
-    span,
-    when,
-    formType: input.formType,
-    officerId: input.officerId,
-    shifts,
-    near,
-    far,
-    now,
-  });
+  return planSubmissionLink({ span, when, officerId: input.officerId, shifts, near });
 }
