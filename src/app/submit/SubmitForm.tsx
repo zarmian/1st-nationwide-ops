@@ -99,7 +99,11 @@ export function SubmitForm({
     mapJobTypeToForm(prefilledJobType) ?? "PATROL",
   );
   const [name, setName] = useState(officerName);
-  const [arrivedAt, setArrivedAt] = useState(localNow());
+  // Times are automatic — officers can't edit them (owner, Dec 2026):
+  // arrival is when the form was opened; departure when Submit is pressed.
+  // `departedAt` holds a departure already recorded by a press that couldn't
+  // be sent (no signal), so pressing again later keeps that time.
+  const [arrivedAt, setArrivedAt] = useState(() => new Date().toISOString());
   const [departedAt, setDepartedAt] = useState("");
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -170,8 +174,8 @@ export function SubmitForm({
           setFormType(d.formType);
         }
         setName(d.name);
-        setArrivedAt(d.arrivedAt);
-        setDepartedAt(d.departedAt);
+        setArrivedAt(isoOr(d.arrivedAt, new Date().toISOString()));
+        setDepartedAt(isoOr(d.departedAt, ""));
         setValues(d.values ?? {});
         setFix(d.fix ?? null);
         if (d.clientRef) setClientRef(d.clientRef);
@@ -229,7 +233,7 @@ export function SubmitForm({
       setFormType(mapJobTypeToForm(prefilledJobType) ?? "PATROL");
     }
     setName(officerName);
-    setArrivedAt(localNow());
+    setArrivedAt(new Date().toISOString());
     setDepartedAt("");
     setValues({});
     setFix(null);
@@ -275,6 +279,13 @@ export function SubmitForm({
     setSubmitting(true);
     setError(null);
     setFieldErrors({});
+    // Departure: now — or the time of an earlier press that had no signal.
+    const departed = departedAt || new Date().toISOString();
+    const noSignal = () => {
+      setDepartedAt(departed);
+      setError(NO_SIGNAL);
+      setSubmitting(false);
+    };
     // Only the questions showing: one hidden by an answer (a "Yes"
     // follow-up after picking No) isn't sent.
     const shown = template ? visibleKeys(template.fields, values) : null;
@@ -285,8 +296,7 @@ export function SubmitForm({
     // signal drops part-way, pressing Submit again sends only the rest.
     if (countPending(answers) > 0) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setError(NO_SIGNAL);
-        setSubmitting(false);
+        noSignal();
         return;
       }
       try {
@@ -295,8 +305,7 @@ export function SubmitForm({
           onSent: (k, pendingId, url) => setValues((prev) => withSent(prev, k, pendingId, url)),
         });
       } catch {
-        setError(NO_SIGNAL);
-        setSubmitting(false);
+        noSignal();
         setSending(null);
         return;
       }
@@ -318,8 +327,8 @@ export function SubmitForm({
           form: prefilledShiftId ? "SHIFT_CHECK" : formType,
           formTemplateId: template?.id ?? null,
           officerNameRaw: name,
-          arrivedAt: arrivedAt ? new Date(arrivedAt).toISOString() : null,
-          departedAt: departedAt ? new Date(departedAt).toISOString() : null,
+          arrivedAt,
+          departedAt: departed < arrivedAt ? arrivedAt : departed,
           lat: coords?.lat ?? null,
           lng: coords?.lng ?? null,
           locatedAt: coords ? new Date(coords.at).toISOString() : null,
@@ -329,13 +338,15 @@ export function SubmitForm({
       });
     } catch {
       // The request never reached us — no signal. Everything stays saved.
-      setError(NO_SIGNAL);
-      setSubmitting(false);
+      noSignal();
       return;
     }
     try {
       const j = await res.json().catch(() => null);
       if (!res.ok) {
+        // Something to fix on the form: they're still filling it in, so the
+        // departure is taken again at the next press.
+        setDepartedAt("");
         if (j?.fieldErrors) setFieldErrors(j.fieldErrors);
         throw new Error(j?.error ?? "Could not save the report");
       }
@@ -374,7 +385,7 @@ export function SubmitForm({
             setLinkedTo(null);
             setSiteId("");
             setValues({});
-            setArrivedAt(localNow());
+            setArrivedAt(new Date().toISOString());
             setDepartedAt("");
             setFix(null);
             setClientRef(newPendingId());
@@ -524,32 +535,26 @@ export function SubmitForm({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label" htmlFor="arrivedAt">
-            Arrived
-          </label>
-          <input
-            id="arrivedAt"
-            type="datetime-local"
-            value={arrivedAt}
-            onChange={(e) => setArrivedAt(e.target.value)}
-            className="input"
-          />
+      <dl className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 space-y-1">
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="font-medium text-brand-navy">Arrived</dt>
+          <dd>
+            <time dateTime={arrivedAt}>{whenText(arrivedAt)}</time>, when you opened this form
+          </dd>
         </div>
-        <div>
-          <label className="label" htmlFor="departedAt">
-            Departed
-          </label>
-          <input
-            id="departedAt"
-            type="datetime-local"
-            value={departedAt}
-            onChange={(e) => setDepartedAt(e.target.value)}
-            className="input"
-          />
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="font-medium text-brand-navy">Departed</dt>
+          <dd>
+            {departedAt ? (
+              <>
+                <time dateTime={departedAt}>{whenText(departedAt)}</time>, when you first pressed Submit
+              </>
+            ) : (
+              "recorded when you press Submit"
+            )}
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {siteId && (
         <TemplateBody
@@ -976,10 +981,21 @@ function resolveTemplate(
   );
 }
 
-function localNow() {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
+/** A stored time as ISO — drafts from before Dec 2026 hold "YYYY-MM-DDTHH:mm"
+ *  local times — else the fallback. */
+function isoOr(v: string | null | undefined, fallback: string): string {
+  if (!v) return fallback;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? fallback : d.toISOString();
+}
+
+const TIME_ONLY = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** "21:05", or "18 Dec, 21:05" when it isn't today. */
+function whenText(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toDateString() === new Date().toDateString() ? TIME_ONLY.format(d) : SAVED_AT.format(d);
 }
 
 function mapJobTypeToForm(t: string | null): string | null {

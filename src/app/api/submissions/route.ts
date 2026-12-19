@@ -8,6 +8,7 @@ import { parseFields, validatePayload } from "@/lib/formTemplates";
 import { findSubmissionLink } from "@/lib/submissionLinkFind";
 import type { SubmissionLink } from "@/lib/submissionLink";
 import { applyReportToActivity } from "@/lib/submissionAttach";
+import { reportTimes } from "@/lib/submissionTimes";
 import {
   checkLimit,
   clientKey,
@@ -85,6 +86,7 @@ export async function POST(req: Request) {
     );
   }
   const data = parsed.data;
+  const times = reportTimes(data.arrivedAt, data.departedAt, new Date());
 
   // Officer location at submission (browser geolocation). Optional — stamped
   // onto whichever activity this submission completes so it's consistent with
@@ -151,8 +153,8 @@ export async function POST(req: Request) {
     link = await findSubmissionLink({
       siteId: data.siteId,
       formType: data.form,
-      arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
-      departedAt: data.departedAt ? new Date(data.departedAt) : null,
+      arrivedAt: times.arrivedAt,
+      departedAt: times.departedAt,
       officerId: session?.user.role === "OFFICER" ? session.user.id : null,
     }).catch((e) => {
       console.error("findSubmissionLink failed", e);
@@ -176,8 +178,8 @@ export async function POST(req: Request) {
         shiftId,
         submittedByUserId: session ? (session.user.id) : null,
         officerNameRaw: data.officerNameRaw,
-        arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
-        departedAt: data.departedAt ? new Date(data.departedAt) : null,
+        arrivedAt: times.arrivedAt,
+        departedAt: times.departedAt,
         payload: payload as any,
       },
       select: { id: true },
@@ -218,8 +220,8 @@ export async function POST(req: Request) {
     patrolVisitId,
     shiftId,
     link,
-    arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
-    departedAt: data.departedAt ? new Date(data.departedAt) : null,
+    arrivedAt: times.arrivedAt,
+    departedAt: times.departedAt,
     sentAt: new Date(),
     loc,
     submitterId: session?.user.id ?? null,
