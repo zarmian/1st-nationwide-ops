@@ -134,11 +134,11 @@ export async function findSubmissionLink(input: {
   arrivedAt: Date | null;
   departedAt: Date | null;
   officerId: string | null;
-  now?: Date;
+  /** When the report was sent — stands in for times not typed (default now). */
+  sentAt?: Date;
 }): Promise<SubmissionLink | null> {
   if (input.formType === "SHIFT_CHECK") return null;
-  const now = input.now ?? new Date();
-  const { span, when } = submissionSpan(input.arrivedAt, input.departedAt, now);
+  const { span, when } = submissionSpan(input.arrivedAt, input.departedAt, input.sentAt ?? new Date());
   const [shifts, near] = await Promise.all([
     shiftsNear(input.siteId, span.from),
     activitiesNear(input.siteId, when, MATCH_WINDOW_MIN),

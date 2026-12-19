@@ -5,25 +5,14 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { parseFields, validatePayload } from "@/lib/formTemplates";
-import { notifyAlarmCustomerAck, notifyVisitCompleted } from "@/lib/notifications";
-import { logActivity } from "@/lib/audit";
 import { findSubmissionLink } from "@/lib/submissionLinkFind";
 import type { SubmissionLink } from "@/lib/submissionLink";
+import { applyReportToActivity } from "@/lib/submissionAttach";
 import {
   checkLimit,
   clientKey,
   submissionLimiter,
 } from "@/lib/ratelimit";
-import {
-  applyBillingToVisit,
-  applyPayToVisit,
-  billForSite,
-  durationMinutes,
-  jobTypeToRateService,
-  payForOfficer,
-  snapshotJobFinanceIfNeeded,
-  snapshotVisitFinanceIfNeeded,
-} from "@/lib/billing";
 
 const Body = z.object({
   siteId: z.string().min(1),
@@ -173,12 +162,6 @@ export async function POST(req: Request) {
   const jobId = data.jobId ?? (link?.kind === "job" ? link.id : null);
   const patrolVisitId = data.patrolVisitId ?? (link?.kind === "visit" ? link.id : null);
   const shiftId = data.shiftId ?? (link?.kind === "shift" ? link.id : null);
-  // Joining work that already has a report: link only — it's already done,
-  // billed and paid, so nothing on it changes.
-  const joinOnly = link != null && link.kind !== "shift" && link.join;
-  // The signed-in officer who did it goes on matched work that has nobody
-  // on it, so their pay is worked out (never office staff).
-  const linkOfficerId = link && !joinOnly && session?.user.role === "OFFICER" ? session.user.id : null;
 
   let submitted: { id: string };
   try {
@@ -226,165 +209,25 @@ export async function POST(req: Request) {
     },
   });
 
-  // The officer has finished the report — move the Job out of the "live"
-  // dispatch view, straight to APPROVED (completed).
-  //
-  // Map the form's arrivedAt → job.startedAt and departedAt →
-  // job.completedAt. The /submit form captures both as the officer's
-  // on-site / off-site times; persisting them on the Job means the
-  // dispatch detail "Start" + "Completed" fields render the real
-  // window the officer worked, not the bare "approved at" timestamp.
-  if (jobId && link?.kind === "job" && linkOfficerId) {
-    const j = await prisma.job.findUnique({
-      where: { id: jobId },
-      select: { assignedToUserId: true, responderType: true },
-    });
-    if (j && !j.assignedToUserId) {
-      await prisma.job.update({
-        where: { id: jobId },
-        data: {
-          assignedToUserId: linkOfficerId,
-          ...(j.responderType == null ? { responderType: "INTERNAL_OFFICER" as const } : {}),
-        },
-      });
-    }
-  }
-  if (jobId && !joinOnly) {
-    const startedAt = data.arrivedAt ? new Date(data.arrivedAt) : null;
-    const completedAt =
-      data.departedAt ? new Date(data.departedAt) : new Date();
-    await prisma.job.updateMany({
-      where: {
-        id: jobId,
-        status: { in: ["OPEN", "ASSIGNED", "IN_PROGRESS"] },
-      },
-      data: {
-        status: "APPROVED",
-        completedAt,
-        // Only overwrite startedAt if the officer actually entered
-        // one — preserves a cron-set value if the form left it blank.
-        ...(startedAt ? { startedAt } : {}),
-        ...(loc ?? {}),
-      },
-    });
-
-    // Completed — snapshot the officer pay (+ billing) now so the job shows
-    // in payroll and Finance.
-    await snapshotJobFinanceIfNeeded(jobId).catch((e) =>
-      console.error("snapshotJobFinanceIfNeeded failed", e),
-    );
-
-    // The alarm-response "attended" text for customers who opted in — sent
-    // when the report is in, as approving it used to. Deduped per job.
-    const done = await prisma.job.findUnique({
-      where: { id: jobId },
-      select: { type: true, customer: { select: { smsAlertsOn: true, contactPhone: true } } },
-    });
-    if (done?.type === "ALARM_RESPONSE" && done.customer?.smsAlertsOn && done.customer.contactPhone) {
-      await notifyAlarmCustomerAck(jobId).catch((e) =>
-        console.error("notifyAlarmCustomerAck failed", e),
-      );
-    }
-  }
-
-  // If this submission completes a patrol visit, mark it COMPLETED with the
-  // departure time (or now). arrivedAt is only set from the form when the
-  // visit doesn't already have one — preserves the real "on-site" tap time.
-  if (patrolVisitId && !joinOnly) {
-    const visit = await prisma.patrolVisit.findUnique({
-      where: { id: patrolVisitId },
-      select: {
-        arrivedAt: true,
-        status: true,
-        siteId: true,
-        officerId: true,
-        scheduleDate: true,
-        scheduledAt: true,
-      },
-    });
-    const departed = data.departedAt ? new Date(data.departedAt) : new Date();
-    const arrived =
-      visit?.arrivedAt ??
-      (data.arrivedAt ? new Date(data.arrivedAt) : new Date());
-    await prisma.patrolVisit.update({
-      where: { id: patrolVisitId },
-      data: {
-        status: "COMPLETED",
-        departedAt: departed,
-        arrivedAt: arrived,
-        ...(loc ?? {}),
-        ...(link?.kind === "visit" && !visit?.officerId && linkOfficerId ? { officerId: linkOfficerId } : {}),
-      },
-    });
-    if (visit?.status !== "COMPLETED") {
-      notifyVisitCompleted(patrolVisitId).catch((e) =>
-        console.error("notifyVisitCompleted failed", e),
-      );
-    }
-    // A visit this report was matched to is billed and paid by its own kind
-    // (a VPI schedule's as a VPI), as any completed visit is.
-    if (link?.kind === "visit") {
-      await snapshotVisitFinanceIfNeeded(patrolVisitId).catch((e) =>
-        console.error("snapshotVisitFinanceIfNeeded failed", e),
-      );
-    }
-    // Snapshot billing onto the visit. We map the SubmissionForm value back
-    // to a RateService — same lookup as for jobs, just from a different
-    // source. Best-effort: a missing rate leaves the visit unbilled rather
-    // than failing the submission.
-    if (visit?.siteId && link?.kind !== "visit") {
-      // Accounting date = the scheduled night, so overnight patrols count in
-      // the month they were scheduled for, not the calendar day of check-out.
-      const at = visit.scheduleDate ?? visit.scheduledAt;
-      const rateService = jobTypeToRateService(data.form);
-      const duration = durationMinutes(arrived, departed);
-      if (rateService) {
-        const billResult = await billForSite(
-          visit.siteId,
-          rateService,
-          duration,
-        );
-        await applyBillingToVisit(patrolVisitId, billResult, at);
-
-        // Officer pay snapshot — only meaningful when we know who attended.
-        const attendingOfficerId =
-          visit.officerId ??
-          (session ? session.user.id : null);
-        if (attendingOfficerId) {
-          const payResult = await payForOfficer(
-            attendingOfficerId,
-            rateService,
-            duration,
-          );
-          await applyPayToVisit(patrolVisitId, payResult, at);
-        }
-      }
-    }
-  }
-
-  // SHIFT_CHECK (and any shift-linked) submission → record where the officer
-  // was for this check-in. Last one wins, which is fine for "where they are".
-  if (shiftId && loc) {
-    await prisma.shift
-      .update({ where: { id: shiftId }, data: loc })
-      .catch(() => {});
-  }
-
-  // Say on the activity's history why the report went on it.
-  if (link) {
-    await logActivity({
-      entity: link.kind === "job" ? "Job" : link.kind === "visit" ? "PatrolVisit" : "Shift",
-      entityId: link.id,
-      action: "report_linked",
-      userId: session?.user.id ?? null,
-      diff: {
-        submissionId: submitted.id,
-        officer: data.officerNameRaw,
-        note: link.note,
-        ...(linkOfficerId ? { officerSet: linkOfficerId } : {}),
-      },
-    }).catch((e) => console.error("logActivity (report_linked) failed", e));
-  }
+  // The job, visit or shift it's on: completed, billed and paid; a matched
+  // one also gets a history line saying why (lib/submissionAttach.ts).
+  await applyReportToActivity({
+    submissionId: submitted.id,
+    form: data.form,
+    jobId,
+    patrolVisitId,
+    shiftId,
+    link,
+    arrivedAt: data.arrivedAt ? new Date(data.arrivedAt) : null,
+    departedAt: data.departedAt ? new Date(data.departedAt) : null,
+    sentAt: new Date(),
+    loc,
+    submitterId: session?.user.id ?? null,
+    officerId: session?.user.role === "OFFICER" ? session.user.id : null,
+    officerNameRaw: data.officerNameRaw,
+    notify: true,
+    byUserId: session?.user.id ?? null,
+  });
 
   return NextResponse.json({
     ok: true,
