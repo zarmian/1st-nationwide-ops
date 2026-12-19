@@ -1,7 +1,7 @@
 /**
  * One job's or patrol visit's report, for the client (owner, Dec 2026):
- * the site and who it's for, the kind of work, when it was scheduled, on
- * site and finished, whether the phone's location confirmed it was done at
+ * the site and who it's for, the kind of work, when it was on site and
+ * finished, whether the phone's location confirmed it was done at
  * the site, and every report on it — the officer's answers in form order,
  * photos and signature (the report form's, and FastField's).
  *
@@ -11,7 +11,6 @@
  * raw GPS or distances, notes or job instructions.
  */
 import { prisma } from "@/lib/db";
-import { durationMinutes } from "@/lib/billing";
 import { proofVerdict } from "@/lib/proofOfPresence";
 import { parseFields, type FieldDef } from "@/lib/formTemplates";
 import { visibleKeys } from "@/lib/formConditions";
@@ -41,10 +40,8 @@ export type ActivityReportData = {
   /** The customer or partner it's for. */
   forName: string | null;
   attendedBy: string;
-  scheduled: string | null;
   onSite: string | null;
   completed: string | null;
-  timeOnSite: string | null;
   statusLabel: string;
   /** The phone's location put it at the site. (Not said otherwise.) */
   locationConfirmed: boolean;
@@ -69,13 +66,6 @@ export function ukDateTime(d: Date): string {
 
 function ukTime(d: Date): string {
   return d.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function hoursMinutes(mins: number | null): string | null {
-  if (mins == null || mins <= 0) return null;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 const cut = (t: string) => (t.length > MAX_ANSWER_CHARS ? `${t.slice(0, MAX_ANSWER_CHARS)}…` : t);
@@ -243,7 +233,6 @@ export async function loadActivityReport(
         type: true,
         typeLabel: true,
         status: true,
-        scheduledFor: true,
         startedAt: true,
         completedAt: true,
         lat: true,
@@ -265,10 +254,8 @@ export async function loadActivityReport(
       siteAddress: address(job.site),
       forName: job.customer?.name ?? job.partner?.name ?? job.site.customer?.name ?? job.site.partner?.name ?? null,
       attendedBy: ATTENDED_BY,
-      scheduled: job.scheduledFor ? ukDateTime(job.scheduledFor) : null,
       onSite: job.startedAt ? ukDateTime(job.startedAt) : null,
       completed: job.completedAt ? ukDateTime(job.completedAt) : null,
-      timeOnSite: hoursMinutes(durationMinutes(job.startedAt, job.completedAt)),
       statusLabel: statusLabel(job.status),
       locationConfirmed: located(job.site, job.lat, job.lng, job.locatedAt),
       sections: sections(job.formSubmissions, job.fastfieldReports, []),
@@ -280,7 +267,6 @@ export async function loadActivityReport(
     select: {
       id: true,
       status: true,
-      scheduledAt: true,
       arrivedAt: true,
       departedAt: true,
       gpsLat: true,
@@ -305,10 +291,8 @@ export async function loadActivityReport(
     siteAddress: address(visit.site),
     forName: visit.site.customer?.name ?? visit.site.partner?.name ?? null,
     attendedBy: ATTENDED_BY,
-    scheduled: ukDateTime(visit.scheduledAt),
     onSite: visit.arrivedAt ? ukDateTime(visit.arrivedAt) : null,
     completed: visit.departedAt ? ukDateTime(visit.departedAt) : null,
-    timeOnSite: hoursMinutes(durationMinutes(visit.arrivedAt, visit.departedAt)),
     statusLabel: statusLabel(visit.status),
     locationConfirmed: located(visit.site, visit.gpsLat ?? visit.lat, visit.gpsLng ?? visit.lng, visit.locatedAt ?? visit.arrivedAt),
     sections: sections(visit.formSubmissions, visit.fastfieldReports, visit.photoUrls),

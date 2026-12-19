@@ -3,7 +3,8 @@ import type { ActivityReportData, ReportRow } from "./activityReport";
 
 /**
  * One job's or patrol visit's report as a PDF for the client: the site, the
- * work and its times, who attended ("1st Nationwide Mobile Patrol" — never an
+ * work, when it was on site and completed (not when it was scheduled, nor
+ * how long — owner, Dec 2026), who attended ("1st Nationwide Mobile Patrol" — never an
  * officer's name), and each report in full: answers in form order, photos,
  * signature. Same look as the weekly site report.
  */
@@ -185,10 +186,8 @@ function ActivityDocument({ input }: { input: ActivityPdfInput }) {
           <Text style={s.sectionTitle}>The visit</Text>
           <Fact label="Attended by" value={data.attendedBy} />
           <Fact label="Status" value={data.statusLabel} />
-          <Fact label="Scheduled" value={data.scheduled} />
           <Fact label="On site" value={data.onSite} />
           <Fact label="Completed" value={data.completed} />
-          <Fact label="Time on site" value={data.timeOnSite} />
           {data.locationConfirmed ? <Fact label="Location" value="Confirmed at the site (phone GPS)" /> : null}
         </View>
 
