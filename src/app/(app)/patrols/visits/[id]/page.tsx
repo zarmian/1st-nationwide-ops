@@ -8,6 +8,8 @@ import { CloseActivityButton } from "../../../dispatch/_components/CloseActivity
 import { CancelActivityButton } from "../../../dispatch/_components/CancelActivityButton";
 import { RestoreActivityButton } from "../../../dispatch/_components/RestoreActivityButton";
 import { PageHeader } from "@/components/PageHeader";
+import { MapPicture } from "@/components/MapPicture";
+import { mapPoint } from "@/lib/mapPicture";
 import { formatMoney } from "@/lib/numbers";
 
 export const dynamic = "force-dynamic";
@@ -237,16 +239,9 @@ export default async function PatrolVisitDetailPage({
             On-site evidence
           </h2>
           <dl className="text-sm space-y-1">
-            <Row label="GPS">
-              {visit.gpsLat != null && visit.gpsLng != null ? (
-                <a
-                  href={`https://www.google.com/maps?q=${visit.gpsLat},${visit.gpsLng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-brand-blue-dark hover:underline"
-                >
-                  {visit.gpsLat.toFixed(5)}, {visit.gpsLng.toFixed(5)} ↗
-                </a>
+            <Row label="Location">
+              {mapPoint(visit.gpsLat, visit.gpsLng) ? (
+                <MapPicture point={mapPoint(visit.gpsLat, visit.gpsLng)!} />
               ) : (
                 <span className="text-slate-400">—</span>
               )}
@@ -364,7 +359,7 @@ function Row({
   return (
     <div className="flex gap-2">
       <dt className="text-slate-500 w-28 shrink-0">{label}</dt>
-      <dd className="text-slate-800">{children}</dd>
+      <dd className="min-w-0 flex-1 text-slate-800">{children}</dd>
     </div>
   );
 }

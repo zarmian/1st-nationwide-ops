@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 import type { FieldDef } from "@/lib/formTemplates";
-import { ATTENDED_BY, submissionRows } from "./activityReport";
+import { ATTENDED_BY, reportMapPoints, submissionRows, type ActivityReportData } from "./activityReport";
 
 const f = (key: string, label: string, type: FieldDef["type"], extra: Partial<FieldDef> = {}): FieldDef =>
   ({ key, label, type, required: false, ...extra }) as FieldDef;
@@ -56,6 +56,17 @@ describe("submissionRows", () => {
       { kind: "text", label: "Officer notes", text: "All quiet." },
       { kind: "signature", label: "Signature", url: "https://x.public.blob.vercel-storage.com/uploads/signatures/s.png" },
     ]);
+  });
+
+  it("shows a location as a map, never its coordinates", () => {
+    const fields = [f("where", "Your location", "location"), f("notes", "Notes", "textarea")];
+    const map = submissionRows(fields, { where: { lat: 51.50809, lng: -0.12804, accuracy: 12 }, notes: "Ok" });
+    expect(map[0]).toEqual({ kind: "map", label: "Your location", point: { lat: 51.50809, lng: -0.12804 }, address: null });
+    expect(map.some((r) => r.kind === "text" && /51\.5/.test(r.text))).toBe(false);
+    // A phone with no position sends 0,0: nothing to show.
+    expect(submissionRows(fields, { where: { lat: 0, lng: 0 } })).toEqual([]);
+    const data = { sections: [{ title: "Report", formName: null, rows: map }] } as unknown as ActivityReportData;
+    expect(reportMapPoints(data)).toEqual([{ lat: 51.50809, lng: -0.12804 }]);
   });
 
   it("leaves out questions that weren't showing, blanks and empty headings", () => {

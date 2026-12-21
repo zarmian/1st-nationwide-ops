@@ -7,12 +7,14 @@ import {
 } from "@/lib/fastfield";
 import { formatDateTime } from "@/lib/dates";
 import { safeLinkUrl } from "@/lib/fastfieldIntake";
+import { mapPoint, type MapPoint } from "@/lib/mapPicture";
 
 /**
  * A FastField report's answers for print, in form order — read the same way
  * as on screen (components/FastFieldAnswers.tsx): a date as typed (settled by
- * when it was sent when it reads both ways), Yes / No / N/A, a location as its
- * coordinates and address, photos and the signature as pictures. Answers left
+ * when it was sent when it reads both ways), Yes / No / N/A, a location as a
+ * map picture with its address (never the coordinates — owner, Dec 2026),
+ * photos and the signature as pictures. Answers left
  * blank are left out, and so is a photo field with no photos. Photos the
  * answers don't already hold (photoUrls) come last as "Other photos"; the
  * signature, when no answer holds it, as "Signature".
@@ -23,7 +25,9 @@ export type PrintPhoto = { url: string; comment: string | null };
 export type AnswerRow =
   | { kind: "text"; label: string; text: string }
   | { kind: "photos"; label: string; photos: PrintPhoto[] }
-  | { kind: "signature"; label: string; url: string };
+  | { kind: "signature"; label: string; url: string }
+  /** A map picture of `point` (lib/staticMap.ts loadMapsForPrint, by mapKey). */
+  | { kind: "map"; label: string; point: MapPoint; address: string | null };
 
 /** Long answers are cut here, so one report can't run to pages of text. */
 export const MAX_ANSWER_CHARS = 4000;
@@ -44,21 +48,18 @@ function photosOf(value: unknown): PrintPhoto[] {
 
 const cut = (s: string) => (s.length > MAX_ANSWER_CHARS ? `${s.slice(0, MAX_ANSWER_CHARS)}…` : s);
 
+/** The address FastField looked up for a location answer, if any. */
+function addressOf(a: FastFieldAnswer): string | null {
+  const v = a.value && typeof a.value === "object" ? (a.value as Record<string, unknown>) : null;
+  const address = v ? answerText(v.formatted_address) : null;
+  return address && address !== "N/A" ? cut(address) : null;
+}
+
 function textOf(a: FastFieldAnswer, sentAt: Date | null): string | null {
   const kind = answerKind(a.type);
   if (kind === "date") {
     const t = parseFastFieldTime(a.value, sentAt);
     return t ? formatDateTime(t) : answerText(a.value);
-  }
-  if (kind === "location") {
-    const c = answerCoords(a);
-    if (!c) return null;
-    const address =
-      a.value && typeof a.value === "object"
-        ? answerText((a.value as Record<string, unknown>).formatted_address)
-        : null;
-    const at = `${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}`;
-    return address && address !== "N/A" ? `${at}\n${address}` : at;
   }
   if (kind === "tri") {
     const n = typeof a.value === "string" ? Number(a.value) : a.value;
@@ -97,6 +98,14 @@ export function answerRows(
       }
       continue;
     }
+    if (kind === "location") {
+      const c = answerCoords(a);
+      const point = c ? mapPoint(c.lat, c.lng) : null;
+      const address = addressOf(a);
+      if (point) rows.push({ kind: "map", label, point, address });
+      else if (address) rows.push({ kind: "text", label, text: address });
+      continue;
+    }
     const text = textOf(a, sentAt);
     if (text) rows.push({ kind: "text", label, text: cut(text) });
   }
@@ -112,6 +121,11 @@ export function answerRows(
     rows.push({ kind: "signature", label: "Signature", url: sig });
   }
   return rows;
+}
+
+/** The places the rows show maps of (loadMapsForPrint). */
+export function mapPoints(rows: ReadonlyArray<{ kind: string; point?: MapPoint }>): MapPoint[] {
+  return rows.flatMap((r) => (r.kind === "map" && r.point ? [r.point] : []));
 }
 
 /** Every picture the rows show, in order, once each — what to fetch. */

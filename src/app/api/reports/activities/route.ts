@@ -11,6 +11,7 @@ import {
   type ActivitiesReportData,
 } from "@/lib/reports/ActivitiesReportPdf";
 import { formatDate, formatDateTime } from "@/lib/dates";
+import { googleMapsUrl } from "@/lib/mapPicture";
 
 /**
  * Completed-activities report as a PDF. Staff only (no financial columns, so
@@ -48,7 +49,7 @@ export async function GET(req: Request) {
       account: r.customer ?? r.partner ?? "—",
       officer: r.officer ?? "—",
       status: statusLabel(r.status),
-      location: r.location,
+      mapUrl: r.point ? googleMapsUrl(r.point) : null,
     })),
   };
 

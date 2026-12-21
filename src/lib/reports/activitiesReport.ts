@@ -5,6 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { parseIsoDate } from "@/lib/dates";
+import { mapPoint, type MapPoint } from "@/lib/mapPicture";
 import {
   jobScheduledRange,
   shiftScheduledRange,
@@ -82,8 +83,11 @@ export type ActivityReportRow = {
   billed: number | null;
   paid: number | null;
   status: string;
-  /// "lat, lng" once location capture is wired in; null otherwise.
+  /// "lat, lng" once location capture is wired in; null otherwise. For the
+  /// spreadsheet (CSV) only — the PDF links to a map instead (`point`).
   location: string | null;
+  /// The same place, for the PDF's "Open map" link (never the numbers).
+  point: MapPoint | null;
 };
 
 export type ActivityReportParams = {
@@ -297,6 +301,7 @@ export async function loadActivitiesReportRows(
       paid: v.paidAmount != null ? Number(v.paidAmount) : null,
       status: v.status,
       location: loc(v.lat, v.lng),
+      point: mapPoint(v.lat, v.lng),
     });
   }
   for (const j of jobs) {
@@ -315,6 +320,7 @@ export async function loadActivitiesReportRows(
       paid: j.paidAmount != null ? Number(j.paidAmount) : null,
       status: j.status,
       location: loc(j.lat, j.lng),
+      point: mapPoint(j.lat, j.lng),
     });
   }
   for (const sh of shifts) {
@@ -333,6 +339,7 @@ export async function loadActivitiesReportRows(
       paid: sh.paidAmount != null ? Number(sh.paidAmount) : null,
       status: sh.status,
       location: loc(sh.lat, sh.lng),
+      point: mapPoint(sh.lat, sh.lng),
     });
   }
 
