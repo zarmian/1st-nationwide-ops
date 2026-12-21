@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { loadActivityReport, reportPictureUrls } from "@/lib/reports/activityReport";
+import { loadActivityReport, reportMapPoints, reportPictureUrls } from "@/lib/reports/activityReport";
 import { renderActivityReportPdf } from "@/lib/reports/ActivityReportPdf";
 import { loadPhotosForPrint } from "@/lib/reports/pdfPhotos";
+import { loadMapsForPrint } from "@/lib/staticMap";
 
 /**
  * One job's or patrol visit's report as a PDF download, for the client
@@ -29,13 +30,19 @@ export async function GET(_req: Request, { params }: { params: { kind: string; i
   const data = await loadActivityReport(kind, params.id);
   if (!data) return NextResponse.json({ error: "Activity not found" }, { status: 404 });
 
-  // Only photos on our own store: the report form's and FastField's.
-  const { images, missing } = await loadPhotosForPrint(reportPictureUrls(data), {
-    maxPx: 900,
-    quality: 70,
-    folders: ["uploads/photos/", "uploads/signatures/", "uploads/fastfield/"],
-    deadline: Date.now() + 35_000,
-  });
+  // Only photos on our own store: the report form's and FastField's. Map
+  // pictures of where each report was sent are drawn alongside.
+  const startedAt = Date.now();
+  const [{ images, missing }, maps] = await Promise.all([
+    loadPhotosForPrint(reportPictureUrls(data), {
+      maxPx: 900,
+      quality: 70,
+      folders: ["uploads/photos/", "uploads/signatures/", "uploads/fastfield/"],
+      deadline: startedAt + 35_000,
+    }),
+    loadMapsForPrint(reportMapPoints(data), { deadline: startedAt + 15_000 }),
+  ]);
+  for (const [key, map] of maps) images.set(key, map);
   const pdf = await renderActivityReportPdf({ data, images, missingPhotos: missing });
   const site = data.siteName.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "site";
   return new NextResponse(new Uint8Array(pdf), {

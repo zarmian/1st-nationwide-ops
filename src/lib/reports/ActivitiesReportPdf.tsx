@@ -1,5 +1,6 @@
 import {
   Document,
+  Link,
   Page,
   Text,
   View,
@@ -25,7 +26,9 @@ export type ActivitiesReportRowPdf = {
   account: string;
   officer: string;
   status: string;
-  location: string | null;
+  /** Where the work was reported from, on Google Maps — the PDF shows an
+   *  "Open map" link, never the coordinates (owner, Dec 2026). */
+  mapUrl: string | null;
 };
 
 export type ActivitiesReportData = {
@@ -81,6 +84,7 @@ const s = StyleSheet.create({
     paddingVertical: 4,
   },
   cell: { color: NAVY, paddingRight: 6 },
+  mapLink: { color: "#1D4ED8", textDecoration: "underline" },
   empty: { textAlign: "center", color: SLATE, marginTop: 20, fontSize: 10 },
   footer: {
     position: "absolute",
@@ -98,7 +102,7 @@ const s = StyleSheet.create({
 });
 
 function ActivitiesReportDocument({ data }: { data: ActivitiesReportData }) {
-  const showLocation = data.rows.some((r) => r.location);
+  const showLocation = data.rows.some((r) => r.mapUrl);
   // Column widths (flex). Location only takes space when there's data.
   const w = {
     date: 12,
@@ -159,9 +163,13 @@ function ActivitiesReportDocument({ data }: { data: ActivitiesReportData }) {
             <Text style={[s.cell, { width: `${w.officer}%` }]}>{r.officer}</Text>
             <Text style={[s.cell, { width: `${w.status}%` }]}>{r.status}</Text>
             {showLocation ? (
-              <Text style={[s.cell, { width: `${w.location}%` }]}>
-                {r.location ?? "—"}
-              </Text>
+              r.mapUrl ? (
+                <Link src={r.mapUrl} style={[s.cell, s.mapLink, { width: `${w.location}%` }]}>
+                  Open map
+                </Link>
+              ) : (
+                <Text style={[s.cell, { width: `${w.location}%` }]}>—</Text>
+              )
             ) : null}
           </View>
         ))}

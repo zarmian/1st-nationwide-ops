@@ -12,6 +12,7 @@ This document covers every external integration **except** the Telegram bot (whi
 - **Command-palette search** — one role-aware cross-entity search endpoint.
 - **Officer live-location** — the `/m/today` client posts GPS every few minutes.
 - **Leaflet map** — client-only rendering of the above coordinates.
+- **Map pictures in reports** — the server downloads OpenStreetMap tiles itself to draw the small maps reports show instead of coordinates (`src/lib/staticMap.ts`; kept in `MapTile`, at most 2 downloads at once). See [`07-officer-reports-forms.md`](./07-officer-reports-forms.md) §G.
 
 The missed-call SMS/Telegram fan-out itself is documented in `10-notifications.md`; the crons named here (`blob-cleanup`, `sms-queue`) are in `13-crons.md`.
 
@@ -156,5 +157,5 @@ Indexes: `occurredAt`, `missed`, `externalId`, `createdAt`.
 | `BONLINE_WEBHOOK_SECRET` | bOnline webhook auth (both URL shapes). |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob (server-side only; Vercel-managed). |
 | `CRON_SECRET` | `blob-cleanup` (and all cron) auth. |
-| *(none)* | postcodes.io geocoding; OpenStreetMap tiles. |
+| *(none)* | postcodes.io geocoding; OpenStreetMap tiles (the browser's Leaflet maps and the server's report map pictures). |
 | *SMS/WhatsApp provider vars* | Missed-call fan-out — see `10-notifications.md`. |

@@ -7,6 +7,8 @@ import { ApproveForm, RejectForm } from "./_components/ReviewActions";
 import { formatDateTime, formatUkDateTimeLocal } from "@/lib/dates";
 import { PageHeader } from "@/components/PageHeader";
 import { FastFieldAnswers } from "@/components/FastFieldAnswers";
+import { MapPicture } from "@/components/MapPicture";
+import { mapPoint } from "@/lib/mapPicture";
 
 export const dynamic = "force-dynamic";
 
@@ -404,23 +406,18 @@ function FragmentRow({ label, value }: { label: string; value: unknown }) {
     typeof (value as any).lng === "number"
   ) {
     const loc = value as { lat: number; lng: number; accuracy?: number | null };
-    const mapsUrl = `https://www.google.com/maps?q=${loc.lat},${loc.lng}`;
+    const point = mapPoint(loc.lat, loc.lng);
     return (
       <>
         {labelEl}
         <dd className="text-slate-800">
-          <a
-            href={mapsUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="text-brand-blue-dark hover:underline font-mono text-xs"
-          >
-            {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}
-          </a>
-          {loc.accuracy != null && (
-            <span className="text-xs text-slate-500 ml-2">
-              ±{Math.round(loc.accuracy)}m
-            </span>
+          {point ? (
+            <MapPicture
+              point={point}
+              note={loc.accuracy != null ? `Accurate to about ${Math.round(loc.accuracy)} m` : null}
+            />
+          ) : (
+            <span className="text-slate-400">—</span>
           )}
         </dd>
       </>

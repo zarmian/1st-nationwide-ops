@@ -287,6 +287,9 @@ Generic audit trail. `userId?`, `entity String`, `entityId String`, `action Stri
 #### RunLock
 A lease lock, so only one copy of a background run works at a time — the FastField matcher (`fastfield-matcher`), which the 5-minute cron, the sync robot and "Try matching again" can all start (`src/lib/runLock.ts`). `name String @id`, `lockedUntil?` (the lease), `holder?` (the run's random id), `updatedAt @updatedAt` (no database default: raw-SQL inserts set it). Taken in one atomic upsert by moving `lockedUntil` into the future; let go only by its holder; a run that crashes simply lets its lease run out.
 
+#### MapTile
+OpenStreetMap map tiles (256-px PNGs) kept for the **map pictures in reports** (`src/lib/staticMap.ts`, see [`07-officer-reports-forms.md`](./07-officer-reports-forms.md) §G). `@@id([z, x, y])`, `png Bytes`, `fetchedAt @default(now())` (indexed). OpenStreetMap asks that tiles be kept at least a week: ours are fetched again after 30 days and deleted after 120 days unused. Bounded by the places reports come from (≤ 6 tiles each, ~20 KB a tile).
+
 #### Claude connector — McpGrant · McpAuthCode · McpToken · McpToolCall · McpSettings
 The app's own OAuth server for Claude (see [`17-claude-connector.md`](./17-claude-connector.md)). `McpGrant` = one approved connection (`userId` → User, cascade; `clientId` CIMD URL, `clientName`, `redirectHost`, `scope`, `resource`, `lastUsedAt`, `revokedAt`, `revokedByUserId`). `McpAuthCode` (single-use, 5 min, `codeHash` unique, `codeChallenge`, `redirectUri`) and `McpToken` (`kind McpTokenKind` ACCESS/REFRESH, `tokenHash` unique, `expiresAt`, `revokedAt`) hang off a grant, cascade-deleted with it; only SHA-256 hashes are stored. `McpToolCall` = audit of every tool call (`userId`, `grantId?` SetNull, `tool`, `args Json?`, `ok`, `error?`, `durationMs`). `McpSettings` = single row (id 1), `allowDispatchers` (default false).
 
@@ -361,7 +364,7 @@ FK map (model → what it points at, via which field):
 | ActivityLog | userId → User |
 | FastFieldForm | customerId → Customer; createCustomerId → Customer |
 | FastFieldReport | formId → FastFieldForm; siteId → Site; jobId → Job; patrolVisitId → PatrolVisit; shiftId → Shift; formSubmissionId → FormSubmission (unique); skipId → FastFieldSkip |
-| CallEvent, JobTypeOption, JobSourceOption, FastFieldSkip, RunLock | — (no FKs) |
+| CallEvent, JobTypeOption, JobSourceOption, FastFieldSkip, RunLock, MapTile | — (no FKs) |
 
 ---
 

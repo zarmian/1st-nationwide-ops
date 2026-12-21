@@ -2211,3 +2211,19 @@ model RunLock {
   holder      String?
   updatedAt   DateTime  @updatedAt
 }
+
+/// OpenStreetMap map tiles (256-px PNGs) kept for the map pictures in reports
+/// (lib/staticMap.ts), so the same streets aren't downloaded again for every
+/// report: OpenStreetMap asks that tiles be kept at least a week. Ours are
+/// fetched again after 30 days, and ones no report has needed for 120 days are
+/// deleted.
+model MapTile {
+  z         Int
+  x         Int
+  y         Int
+  png       Bytes
+  fetchedAt DateTime @default(now())
+
+  @@id([z, x, y])
+  @@index([fetchedAt])
+}

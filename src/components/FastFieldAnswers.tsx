@@ -7,10 +7,13 @@ import {
 } from "@/lib/fastfield";
 import { formatDateTime } from "@/lib/dates";
 import { safeLinkUrl } from "@/lib/fastfieldIntake";
+import { mapPoint } from "@/lib/mapPicture";
+import { MapPicture } from "@/components/MapPicture";
 
 /**
- * A FastField report's answers in form order — photos, signature and GPS
- * shown as such. Used on the review page, /admin/fastfield/[id] and the
+ * A FastField report's answers in form order — photos and signature shown as
+ * pictures, a location as a map picture (never its coordinates). Used on the
+ * review page, /admin/fastfield/[id] and the
  * client portal's activity page. Only http(s) addresses go into a link or an
  * image (the import already keeps only our own storage's).
  */
@@ -120,26 +123,18 @@ function Answer({ answer: a, sentAt }: { answer: FastFieldAnswer; sentAt: Date |
 
   if (kind === "location") {
     const c = answerCoords(a);
-    if (!c) return empty;
-    const address =
+    const point = c ? mapPoint(c.lat, c.lng) : null;
+    const found =
       a.value && typeof a.value === "object"
         ? answerText((a.value as Record<string, unknown>).formatted_address)
         : null;
+    const address = found && found !== "N/A" ? found : null;
+    if (!point && !address) return empty;
     return (
       <>
         {label}
         <dd className="text-slate-800">
-          <a
-            href={`https://www.google.com/maps?q=${c.lat},${c.lng}`}
-            target="_blank"
-            rel="noreferrer"
-            className="text-brand-blue-dark hover:underline font-mono text-xs"
-          >
-            {c.lat.toFixed(6)}, {c.lng.toFixed(6)}
-          </a>
-          {address && address !== "N/A" && (
-            <span className="block text-xs text-slate-500">{address}</span>
-          )}
+          {point ? <MapPicture point={point} address={address} /> : address}
         </dd>
       </>
     );

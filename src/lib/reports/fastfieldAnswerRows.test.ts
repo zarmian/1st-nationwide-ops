@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ANSWER_CHARS, answerRows, pictureUrls } from "./fastfieldAnswerRows";
+import { MAX_ANSWER_CHARS, answerRows, mapPoints, pictureUrls } from "./fastfieldAnswerRows";
 
 const PHOTO = "https://store1.public.blob.vercel-storage.com/uploads/fastfield/s1/photo-1.jpg";
 const PHOTO2 = "https://store1.public.blob.vercel-storage.com/uploads/fastfield/s1/photo-2.jpg";
@@ -26,10 +26,30 @@ describe("answerRows", () => {
       { kind: "text", label: "Arrival", text: "23 Nov, 21:05" },
       { kind: "text", label: "All doors secure?", text: "Yes" },
       { kind: "text", label: "Lights on?", text: "No" },
-      { kind: "text", label: "Location", text: "51.500000, -0.100000\n1 Test Road" },
+      { kind: "map", label: "Location", point: { lat: 51.5, lng: -0.1 }, address: "1 Test Road" },
       { kind: "photos", label: "Photos", photos: [{ url: PHOTO, comment: "Gate shut" }] },
       { kind: "signature", label: "Officer signature", url: SIG },
     ]);
+  });
+
+  it("shows a location as a map with its address, never the coordinates", () => {
+    const rows = answerRows(
+      [
+        { key: "g1", label: "Location", type: "Location", value: { latitude: "51.50809", longitude: "-0.12804", formatted_address: "N/A" } },
+        { key: "g2", label: "Where", type: "Location", value: { latitude: 0, longitude: 0, formatted_address: "2 Test Street" } },
+        { key: "g3", label: "Nowhere", type: "Location", value: { latitude: 0, longitude: 0 } },
+      ],
+      [],
+      SENT,
+    );
+    expect(rows).toEqual([
+      { kind: "map", label: "Location", point: { lat: 51.50809, lng: -0.12804 }, address: null },
+      // No position from the phone (0,0): the address alone, as words.
+      { kind: "text", label: "Where", text: "2 Test Street" },
+    ]);
+    expect(JSON.stringify(rows.filter((r) => r.kind === "text"))).not.toMatch(/51\.5|0\.128/);
+    expect(mapPoints(rows)).toEqual([{ lat: 51.50809, lng: -0.12804 }]);
+    expect(pictureUrls(rows)).toEqual([]);
   });
 
   it("leaves out blank answers and photo fields with no photos", () => {

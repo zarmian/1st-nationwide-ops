@@ -1,17 +1,20 @@
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { ActivityReportData, ReportRow } from "./activityReport";
+import { MapAnswer } from "./PdfMapAnswer";
 
 /**
  * One job's or patrol visit's report as a PDF for the client: the site, the
  * work, when it was on site and completed (not when it was scheduled, nor
  * how long — owner, Dec 2026), who attended ("1st Nationwide Mobile Patrol" — never an
- * officer's name), and each report in full: answers in form order, photos,
- * signature. Same look as the weekly site report.
+ * officer's name), and each report in full: answers in form order, a
+ * location as a map picture, photos, signature. Same look as the weekly site
+ * report.
  */
 
 export type ActivityPdfInput = {
   data: ActivityReportData;
-  /** Photo url → JPEG data URI (loadPhotosForPrint). */
+  /** Photo url → JPEG data URI (loadPhotosForPrint), and mapKey → map
+   *  picture (loadMapsForPrint). */
   images: Map<string, string>;
   /** Photos that couldn't be included. */
   missingPhotos: number;
@@ -147,6 +150,8 @@ function Row({ row, images }: { row: ReportRow; images: Map<string, string> }) {
         ) : (
           <Text style={s.photoMissing}>Photos couldn&apos;t be included.</Text>
         )
+      ) : row.kind === "map" ? (
+        <MapAnswer row={row} images={images} />
       ) : images.has(row.url) ? (
         // eslint-disable-next-line jsx-a11y/alt-text -- a PDF image (@react-pdf), not an HTML <img>
         <Image src={images.get(row.url)!} style={s.signature} />

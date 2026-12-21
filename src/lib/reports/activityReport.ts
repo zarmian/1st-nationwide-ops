@@ -16,7 +16,8 @@ import { parseFields, type FieldDef } from "@/lib/formTemplates";
 import { visibleKeys } from "@/lib/formConditions";
 import { namesTheOfficer } from "@/lib/fastfield";
 import { KIND_LABEL, statusLabel } from "./activitiesReport";
-import { answerRows, MAX_ANSWER_CHARS, type AnswerRow } from "./fastfieldAnswerRows";
+import { mapPoint, type MapPoint } from "@/lib/mapPicture";
+import { answerRows, mapPoints, MAX_ANSWER_CHARS, type AnswerRow } from "./fastfieldAnswerRows";
 
 /** Who attended, on every activity report. */
 export const ATTENDED_BY = "1st Nationwide Mobile Patrol";
@@ -73,7 +74,8 @@ const cut = (t: string) => (t.length > MAX_ANSWER_CHARS ? `${t.slice(0, MAX_ANSW
 /**
  * A report form submission's answers for print, in form order: only the
  * questions that were showing, blanks left out, Yes / No / N/A for those
- * questions, photos and the signature; section headings kept only over
+ * questions, a location as a map picture (never its coordinates), photos and
+ * the signature; section headings kept only over
  * answers. Never an answer giving an officer's name or licence. Pure.
  */
 export function submissionRows(fields: FieldDef[], payload: Record<string, unknown>): ReportRow[] {
@@ -100,13 +102,16 @@ export function submissionRows(fields: FieldDef[], payload: Record<string, unkno
       if (typeof v === "string" && v.startsWith("https://")) rows.push({ kind: "signature", label: f.label, url: v });
       continue;
     }
+    if (f.type === "location") {
+      const o = v && typeof v === "object" ? (v as { lat?: unknown; lng?: unknown }) : null;
+      const point = o ? mapPoint(o.lat, o.lng) : null;
+      if (point) rows.push({ kind: "map", label: f.label, point, address: null });
+      continue;
+    }
     let text: string | null = null;
     if (f.type === "tri") text = v === 1 || v === "1" ? "Yes" : v === 0 || v === "0" ? "No" : v === 2 || v === "2" ? "N/A" : null;
     else if (f.type === "checkbox") text = v === true || v === "true" ? "Yes" : v === false || v === "false" ? "No" : null;
-    else if (f.type === "location") {
-      const o = v as { lat?: unknown; lng?: unknown };
-      text = typeof o?.lat === "number" && typeof o?.lng === "number" ? `${o.lat.toFixed(5)}, ${o.lng.toFixed(5)}` : null;
-    } else if (typeof v === "string" || typeof v === "number") text = String(v).trim();
+    else if (typeof v === "string" || typeof v === "number") text = String(v).trim();
     if (text) rows.push({ kind: "text", label: f.label, text: cut(text) });
   }
   // A heading with nothing under it goes.
@@ -301,6 +306,11 @@ export async function loadActivityReport(
 }
 
 /** Every picture the report shows, once each — what to fetch for the PDF. */
+/** The places the report shows maps of (loadMapsForPrint). */
+export function reportMapPoints(data: ActivityReportData): MapPoint[] {
+  return data.sections.flatMap((s) => mapPoints(s.rows));
+}
+
 export function reportPictureUrls(data: ActivityReportData): string[] {
   const seen = new Set<string>();
   for (const s of data.sections) {

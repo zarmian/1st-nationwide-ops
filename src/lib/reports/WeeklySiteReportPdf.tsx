@@ -8,6 +8,7 @@ import {
   renderToStream,
 } from "@react-pdf/renderer";
 import type { AnswerRow } from "./fastfieldAnswerRows";
+import { MapAnswer } from "./PdfMapAnswer";
 import type { WeeklySiteReport } from "./weeklySiteReport";
 
 /**
@@ -16,14 +17,16 @@ import type { WeeklySiteReport } from "./weeklySiteReport";
  * the site, the period and how many reports each day has. Then day by day,
  * each day with reports on a new page, its reports in
  * the order of the times typed in them — each in full: its answers in form
- * order, photos, signature. Days without reports show only in the summary.
+ * order, a location as a map picture, photos, signature. Days without reports
+ * show only in the summary.
  */
 
 export type WeeklyPdfInput = {
   report: WeeklySiteReport;
   /** Each report's answers for print (answerRows), by report id. */
   rowsById: Map<string, AnswerRow[]>;
-  /** Photo url → JPEG data URI (loadPhotosForPrint). */
+  /** Photo url → JPEG data URI (loadPhotosForPrint), and mapKey → map
+   *  picture (loadMapsForPrint). */
   images: Map<string, string>;
   /** Photos that couldn't be included. */
   missingPhotos: number;
@@ -178,6 +181,8 @@ function AnswerLine({ row, images }: { row: AnswerRow; images: Map<string, strin
         </Text>
       ) : row.kind === "photos" ? (
         <Photos row={row} images={images} />
+      ) : row.kind === "map" ? (
+        <MapAnswer row={row} images={images} />
       ) : images.has(row.url) ? (
         // eslint-disable-next-line jsx-a11y/alt-text -- a PDF image (@react-pdf), not an HTML <img>; it takes no alt
         <Image src={images.get(row.url)!} style={s.signature} />

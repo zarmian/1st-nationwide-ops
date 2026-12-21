@@ -3,10 +3,12 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/authz";
 import { isUuid } from "@/lib/clientPreview";
 import { errorCode } from "@/lib/fastfieldIntake";
-import { answerRows, pictureUrls, type AnswerRow } from "@/lib/reports/fastfieldAnswerRows";
+import type { MapPoint } from "@/lib/mapPicture";
+import { answerRows, mapPoints, pictureUrls, type AnswerRow } from "@/lib/reports/fastfieldAnswerRows";
 import { loadPhotosForPrint } from "@/lib/reports/pdfPhotos";
 import { loadWeeklySiteReport, periodFromParams, ymd } from "@/lib/reports/weeklySiteReport";
 import { renderWeeklySiteReportStream } from "@/lib/reports/WeeklySiteReportPdf";
+import { loadMapsForPrint } from "@/lib/staticMap";
 
 /**
  * Weekly site report as one PDF: every FastField report for the site over
@@ -18,14 +20,16 @@ import { renderWeeklySiteReportStream } from "@/lib/reports/WeeklySiteReportPdf"
  * Streamed: a week with many photos can be bigger than the 4.5 MB a
  * function can send in one go. Photos are shrunk for print and given at most
  * ~75 s to load, so a big week still finishes inside maxDuration; the PDF says
- * how many couldn't be included. Logs carry error codes only — never report
- * contents or site names.
+ * how many couldn't be included. Map pictures (where each report was sent)
+ * are drawn alongside, within their own ~25 s. Logs carry error codes only —
+ * never report contents, places or site names.
  */
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 const PHOTO_BUDGET_MS = 75_000;
+const MAP_BUDGET_MS = 25_000;
 
 function slug(s: string): string {
   return (
@@ -76,16 +80,21 @@ export async function GET(req: Request) {
 
     const rowsById = new Map<string, AnswerRow[]>();
     const urls: string[] = [];
+    const places: MapPoint[] = [];
     for (const d of report.days) {
       for (const it of d.items) {
         const rows = answerRows(it.answers, it.photoUrls, it.submittedAt, it.signatureUrl);
         rowsById.set(it.id, rows);
         urls.push(...pictureUrls(rows));
+        places.push(...mapPoints(rows));
       }
     }
-    const { images, missing } = await loadPhotosForPrint(urls, {
-      deadline: Date.now() + PHOTO_BUDGET_MS,
-    });
+    const startedAt = Date.now();
+    const [{ images, missing }, maps] = await Promise.all([
+      loadPhotosForPrint(urls, { deadline: startedAt + PHOTO_BUDGET_MS }),
+      loadMapsForPrint(places, { deadline: startedAt + MAP_BUDGET_MS }),
+    ]);
+    for (const [key, map] of maps) images.set(key, map);
     const stream = await renderWeeklySiteReportStream({
       report,
       rowsById,
