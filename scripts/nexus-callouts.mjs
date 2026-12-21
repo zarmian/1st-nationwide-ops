@@ -22,6 +22,7 @@
  */
 import { chromium } from "playwright";
 import fs from "node:fs/promises";
+import { gotoWithRetry } from "./lib/navigate.mjs";
 
 const env = (k, d = "") => process.env[k] || d;
 const NEXUS_USERNAME = env("NEXUS_USERNAME") || env("NEXUS_PORTAL_USERNAME");
@@ -96,7 +97,7 @@ async function run() {
   let emptyDashboard = false;
 
   try {
-    await page.goto(NEXUS_DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await gotoWithRetry(page, NEXUS_DASHBOARD_URL);
     if ((await page.locator(PASS_SEL).count()) > 0) {
       await page.locator(USER_SEL).first().fill(NEXUS_USERNAME);
       await page.locator(PASS_SEL).first().fill(NEXUS_PASSWORD);
@@ -107,7 +108,7 @@ async function run() {
       if ((await page.locator(PASS_SEL).count()) > 0) {
         throw new Error("Login appears to have failed (still on the login page).");
       }
-      await page.goto(NEXUS_DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      await gotoWithRetry(page, NEXUS_DASHBOARD_URL);
     }
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
 
