@@ -117,8 +117,11 @@ the **last 3 days → next 7 days** (recent completions + upcoming jobs). By han
 Without `KEYHOLDING_JOBS_IMPORT_URL` the robot reads + saves the capture only.
 
 **Logs and captures:** the run log shows counts only, and the capture (jobs
-JSON + page HTML + screenshot) is uploaded only when a run fails or is started
-by hand, kept 1 day — routine scheduled runs keep no client data.
+JSON + page HTML + screenshot) is uploaded only when this robot fails or is
+started by hand, kept 1 day — and never while the repository is public (Dec
+2026), when anyone on GitHub could download it. Routine scheduled runs keep no
+client data, and another robot failing in the same run uploads nothing of this
+one's.
 
 `scripts/keyholding-discovery.mjs` (workflow **Keyholding discovery**) is the
 capture tool used to reverse-engineer the screens — re-run it if Chase2Base

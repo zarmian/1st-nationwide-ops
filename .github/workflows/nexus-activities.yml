@@ -69,8 +69,25 @@ jobs:
 
       # Manual runs only, so keep the capture for debugging — 1 day (it holds
       # client site data).
-      - name: Upload activities capture
+      # Captures hold client data: none are kept while the repository is
+      # public, when anyone on GitHub could download them (if its visibility
+      # can't be read, it counts as public).
+      - name: Is the repository private?
+        id: repo
         if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private' 2>/dev/null)" = "true" ]; then
+            echo "private=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The repository is public (or its visibility couldn't be read), so no captures are kept."
+            echo "private=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload activities capture
+        if: always() && steps.repo.outputs.private == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: nexus-activities-capture
