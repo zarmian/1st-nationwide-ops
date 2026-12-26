@@ -22,6 +22,7 @@
  */
 import { chromium } from "playwright";
 import fs from "node:fs/promises";
+import { gotoWithRetry } from "./lib/navigate.mjs";
 
 const { NEXUS_USERNAME, NEXUS_PASSWORD, NEXUS_IMPORT_URL, NEXUS_IMPORT_SECRET, NEXUS_PREVIEW } =
   process.env;
@@ -185,7 +186,9 @@ async function run() {
   try {
     // Navigate to the report; if logged out, the portal bounces us to the login
     // page (with returnUrl back to the report).
-    await page.goto(NEXUS_REPORT_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    // One more try when Nexus is too slow to answer (lib/navigate.mjs): a
+    // slow moment otherwise costs the whole day's site sync.
+    await gotoWithRetry(page, NEXUS_REPORT_URL);
 
     const needsLogin = (await page.locator(NEXUS_PASS_SELECTOR).count()) > 0;
     if (needsLogin) {
@@ -202,7 +205,7 @@ async function run() {
       }
       // Make sure we're on the report (returnUrl usually handles this).
       if (!page.url().includes("/Reports/Sites")) {
-        await page.goto(NEXUS_REPORT_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
+        await gotoWithRetry(page, NEXUS_REPORT_URL);
       }
     }
 

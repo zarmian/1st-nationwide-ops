@@ -69,7 +69,8 @@ To check:
    workflow file). The site list changes rarely, so it stays daily; the
    activity syncs below run every 4 hours.
 3. If it fails at the export step, download the **nexus-sync-debug** artifact
-   (screenshot + page HTML), find the real export control, and set either:
+   (screenshot + page HTML — kept only while the repository is private), find
+   the real export control, and set either:
    - `NEXUS_EXPORT_URL` — a direct download link, if the report offers one; or
    - `NEXUS_EXPORT_SELECTOR` — a CSS selector for the export button.
    Then re-run Preview. (Send me that screenshot/HTML and I'll set it for you.)
@@ -309,8 +310,16 @@ on our schedule, and its `LINK-…` reference goes on the visit
   artifacts as visible to anyone with access to the repository (it was public
   until October 2026). So the robots log **counts only**, and captures (parsed
   rows + page HTML + screenshot, which hold site names and addresses) are
-  uploaded **only when a run fails or is started by hand**, kept **1 day**.
-  Keep it that way when changing a robot.
+  uploaded **only when that robot fails or is started by hand**, kept **1
+  day**, and **never while the repository is public** (each workflow checks
+  first; unknown counts as public). In the combined run each robot's captures
+  go up only when that robot failed, so FastField failing doesn't upload the
+  others' (Dec 2026). Keep it that way when changing a robot.
+- **A slow Nexus gets one more try.** When a Nexus page doesn't load within a
+  minute, the robot waits 20 s and tries once more before giving up
+  (`scripts/lib/navigate.mjs`, Dec 2026) — the callouts, activities and daily
+  site sync robots all do. A page that refuses to connect at all fails the
+  same way on the second try; the next run catches up.
 - **Idempotent:** upsert-only, so re-running is safe.
 - **Run time:** the daily site sync takes about 13 minutes, nearly all of it
   the import (20 sites per call). Its time limit is 30 minutes. A run stopped

@@ -172,20 +172,56 @@ jobs:
           echo "See the failed step's log above for the reason."
           exit 1
 
-      # Captures hold client site data, so keep them only when something
-      # failed (or the run was started by hand), for 1 day.
-      - name: Upload captures
-        if: failure() || github.event_name == 'workflow_dispatch'
+      # Captures hold client site data (job lists, page copies, screenshots),
+      # so each robot's are kept only when THAT robot failed (or the run was
+      # started by hand), for 1 day — a FastField failure (it saves none) no
+      # longer uploads the other robots' captures with it. And none at all
+      # while the repository is public, when anyone on GitHub could download
+      # them: if its visibility can't be read, it counts as public.
+      - name: Is the repository private?
+        id: repo
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private' 2>/dev/null)" = "true" ]; then
+            echo "private=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The repository is public (or its visibility couldn't be read), so no captures are kept."
+            echo "private=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Nexus callouts captures
+        if: always() && steps.repo.outputs.private == 'true' && (steps.callouts.outcome == 'failure' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v7
         with:
-          name: partner-syncs-capture
+          name: nexus-callouts-capture
           path: |
             nexus-callouts.json
             nexus-dashboard.html
             nexus-dashboard.png
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Upload Nexus activities captures
+        if: always() && steps.repo.outputs.private == 'true' && (steps.activities.outcome == 'failure' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-activities-capture
+          path: |
             nexus-activities.json
             nexus-activities-page.html
             nexus-activities-page.png
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Upload Keyholding captures
+        if: always() && steps.repo.outputs.private == 'true' && (steps.keyholding.outcome == 'failure' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v7
+        with:
+          name: keyholding-capture
+          path: |
             keyholding-jobs.json
             keyholding-jobs-page.html
             keyholding-jobs-page.png
