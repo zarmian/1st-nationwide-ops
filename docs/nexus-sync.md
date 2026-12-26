@@ -315,6 +315,11 @@ on our schedule, and its `LINK-…` reference goes on the visit
   first; unknown counts as public). In the combined run each robot's captures
   go up only when that robot failed, so FastField failing doesn't upload the
   others' (Dec 2026). Keep it that way when changing a robot.
+- **A slow Nexus gets one more try.** When a Nexus page doesn't load within a
+  minute, the robot waits 20 s and tries once more before giving up
+  (`scripts/lib/navigate.mjs`, Dec 2026) — the callouts, activities and daily
+  site sync robots all do. A page that refuses to connect at all fails the
+  same way on the second try; the next run catches up.
 - **Idempotent:** upsert-only, so re-running is safe.
 - **Run time:** the daily site sync takes about 13 minutes, nearly all of it
   the import (20 sites per call). Its time limit is 30 minutes. A run stopped

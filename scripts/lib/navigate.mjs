@@ -3,7 +3,9 @@
  *
  * Nexus's portal sometimes doesn't load within a minute — in Dec 2026 about
  * one sync in three at some hours, with the next sync four hours later
- * working — so a slow moment cost four hours of Nexus updates. Only a
+ * working — so a slow moment cost four hours of Nexus updates (and the daily
+ * site sync, a whole day's). Used by nexus-callouts, nexus-activities and
+ * nexus-sync. Only a
  * timeout is tried again, after a short pause; a login or page problem fails
  * at once, as before. Nothing about the page or its address is logged.
  */
